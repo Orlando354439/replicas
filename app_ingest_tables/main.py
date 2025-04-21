@@ -10,7 +10,7 @@ import shutil
 import asyncio
 
 # Importar la función del nuevo servicio en lugar de ingest_logic
-from modelos import Modelo
+from app_ingest_tables.modelos import Modelo
 from app_ingest_tables.ingestr import IngestService
 
 from google.cloud import bigquery

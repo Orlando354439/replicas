@@ -7,11 +7,14 @@ import logging
 import os
 from dotenv import load_dotenv
 import shutil
-
+load_dotenv()
+app = FastAPI()
+# Modelos para cada tip
 # Importar la función del nuevo servicio en lugar de ingest_logic
-from modelos import Modelo
+from app_ingest_dataset.modelos import Modelo
 import asyncio
 from app_ingest_dataset.ingestdataset import IngestDataset
+from app_ingest_tables.ingestr import IngestService
 from google.cloud import bigquery
 from urllib.parse import urlparse, parse_qs
 
@@ -33,21 +36,25 @@ async def obtain_datasets_tables(request: DatasetReplicationRequest) -> list:
     """
     
     try:
-        if not request.dataset_replications.Source:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="No se ha seleccionado un origen"
-            )
-        
         # Verificar que exista al menos una configuración de dataset
         if not request.dataset_replications or len(request.dataset_replications) == 0:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="No se ha proporcionado ninguna configuración de dataset en la solicitud"
             )
+        
+        # Obtener la primera configuración de dataset
+        dataset_config = request.dataset_replications[0]
+        
+        # Verificar que tiene origen
+        if not dataset_config.Source:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="No se ha seleccionado un origen"
+            )
             
         # Normalizar los datos según el tipo de origen
-        source_config = request.dataset_replications[0].Source.dict()
+        source_config = dataset_config.Source.dict()
         
         # Usar el nuevo servicio para obtener las tablas
         return await IngestDataset.obtain_datasets_tables(source_config)
@@ -143,7 +150,7 @@ async def process_dataset_replication(index: int, dataset_config: DatasetReplica
         yes = dataset_config.yes if hasattr(dataset_config, "yes") else True
         
         # Ejecutar replicación de todas las tablas
-        tablas_results = await IngestService.run_dataset_replication(
+        tablas_results = await IngestDataset.run_dataset_replication(
             source_config, 
             dest_config, 
             tablas, 
