@@ -32,34 +32,44 @@ def get_destination_table(destination_config: Dict) -> str:
         str: Nombre de la tabla formateado
     """
     try:
-        extract_schema = destination_config["Table"].split("_")
-
-        eliminate_schema = extract_schema.pop(0)
-
-        join_schema = "_".join(extract_schema)
-
-
-        return f"{eliminate_schema}.{join_schema}"
+        # Verificar si tenemos la clave Table
+        if "Table" not in destination_config:
+            print("Error: No se encontró la clave 'Table' en la configuración")
+            return ""
+            
+        table_name = destination_config["Table"]
+        print(f"Procesando nombre de tabla para destino: {table_name}")
+        
+        # Si ya tiene formato esquema.tabla, devolverlo directamente
+        if "." in table_name:
+            print(f"La tabla ya tiene formato esquema.tabla: {table_name}")
+            return table_name
+        
+        # Verificar si table_name tiene un guion bajo para extraer el esquema
+        if "_" in table_name:
+            # Obtener la primera parte como esquema y el resto como nombre de tabla
+            extract_schema = table_name.split("_", 1)
+            
+            if len(extract_schema) == 2:
+                eliminate_schema = extract_schema[0]
+                join_schema = extract_schema[1]
+                
+                formatted_table = f"{eliminate_schema}.{join_schema}"
+                print(f"Tabla formateada con esquema desde guion bajo: {formatted_table}")
+                return formatted_table
+            
+        # Si no tiene guion bajo o no se pudo dividir correctamente, usar dbo como esquema
+        formatted_table = f"dbo.{table_name}"
+        print(f"Usando esquema predeterminado: {formatted_table}")
+        return formatted_table
+            
     except Exception as e:
         logging.error(f"Error al obtener la tabla de destino: {str(e)}")
-        return ""
+        print(f"ERROR en get_destination_table: {str(e)}")
+        return f"dbo.{destination_config.get('Table', 'default_table')}"
 def SourceTable(config):
     try:
         if config['type'] == "bigquery":
-            # Limpiar el nombre de la tabla para BigQuery - eliminar prefijos como "dbo_"
-            table_name = config['Table']
-            
-            # Verificar si el nombre de la tabla tiene prefijo de esquema (como dbo_)
-            if "_" in table_name and not "." in table_name:
-                # Extraer el nombre sin el prefijo de esquema
-                parts = table_name.split('_', 1)
-                if len(parts) > 1:
-                    # Usar solo la parte después del primer guion bajo
-                    clean_table_name = parts[1]
-                    print(f"Eliminando prefijo de esquema: {table_name} -> {clean_table_name}")
-                    # Actualizar el nombre de la tabla en la configuración
-                    config['Table'] = clean_table_name
-            
             # Usar directamente el objeto de configuración
             conexion = Queries(config)
             client = conexion.BQ_Query()
@@ -70,10 +80,8 @@ def SourceTable(config):
                 return False
             
             # Construir el nombre completo de la tabla para BigQuery
-            full_table_name = f"{config['Dataset']}.{config['Table']}"
-            print(f"Accediendo a tabla de BigQuery: {full_table_name}")
             
-            tables = client.get_table(full_table_name)
+            tables = client.get_table(f"{config['Table']}")
             schema = tables.schema
             columnas = [[field.name, field.field_type]  for field in schema if not field.name.startswith('_')]
             df_bq = pd.DataFrame(columnas, columns=["COLUMN_NAME", "DATA_TYPE"])
@@ -166,7 +174,6 @@ def MainColumn(config):
             if "Destination" in config:
                 if "Table" not in config["Destination"]:
                     config["Destination"]["Table"] = table
-  
             return table
         else:
             print(f"Tipo de destino no soportado o no definido: {config['Destination'].get('type', 'desconocido')}")

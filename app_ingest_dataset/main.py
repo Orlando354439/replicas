@@ -122,7 +122,7 @@ async def process_dataset_replication(index: int, dataset_config: DatasetReplica
     try:
         # Obtener tablas del dataset de origen
         tablas = await obtain_datasets_tables(DatasetReplicationRequest(dataset_replications=[dataset_config]))
-        
+        print(f"tablas: {tablas}")
         if not tablas:
             return {
                 "dataset_index": index,
