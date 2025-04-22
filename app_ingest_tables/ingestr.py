@@ -9,7 +9,8 @@ import multiprocessing
 import glob
 from typing import List, Dict, Optional, Any, Tuple
 from fastapi import UploadFile, HTTPException, status
-
+from app_ingest_tables.Server_Queries import Queries
+from app_ingest_tables.MappingsColumn import MainColumn
 
 logger = logging.getLogger("ingest_service")
 
@@ -25,8 +26,7 @@ class IngestService:
         source_type = source_config.get("type")
         
         if source_type == "bigquery":
-            credentials_path = source_config['credentials_path'].replace('\\', '/')
-            return f"bigquery://{source_config['ProjectId']}?credentials_path={credentials_path}&location=us-central1"
+            return f"bigquery://{source_config['ProjectId']}?credentials_path={source_config['credentials_path'].replace('\\', '/')}&location={source_config['location']}"
     
         else:
             raise ValueError(f"Tipo de origen no soportado: {source_type}")
@@ -106,10 +106,31 @@ class IngestService:
             
             source_uri = IngestService.construct_source_uri(config["Source"])
             destination_uri = IngestService.construct_destination_uri(config["Destination"])
-            # Obtener nombres de tablas adecuados según el tipo de base de datos
+
             source_table = IngestService.get_source_table(config["Source"])
+
+            conexion = Queries(config["Destination"])
+            cursor, conn = conexion.SQL_Query()
             destination_table = IngestService.get_destination_table(config["Source"])
             
+            # Consulta para verificar si la tabla existe (usando INFORMATION_SCHEMA)
+            # Esto es más seguro que hacer SELECT * FROM tabla directamente
+            schema_name, table_name = destination_table.split('.')
+            check_query = f"""
+            SELECT COUNT(1) FROM INFORMATION_SCHEMA.TABLES 
+            WHERE TABLE_SCHEMA = '{schema_name}' AND TABLE_NAME = '{table_name}'
+            """
+            cursor.execute(check_query)
+            result = cursor.fetchone()[0]  # Obtenemos el conteo (0 o 1)
+            
+            if result == 0:  # La tabla no existe
+                # Cerrar la conexión antes de continuar
+                
+                cursor.close()
+                conn.close()
+                # Crear la tabla usando MainColumn
+                destination_table = MainColumn(config)
+            print(destination_table)
             # Construir el comando base
             cmd = [
                 "ingestr",
@@ -118,7 +139,7 @@ class IngestService:
                 "--dest-uri", destination_uri,
             ]
 
-            
+        
             # Añadir nombres de tablas si son necesarios
             if source_table:
                 cmd.extend(["--source-table", source_table])
@@ -153,7 +174,7 @@ class IngestService:
             # Para diagnóstico, mostrar información adicional
             logging.info(f"Tabla origen: {source_table}, Tabla destino: {destination_table}")
             logging.info(f"URI origen: {source_uri}, URI destino: {destination_uri}")
-            print(cmd)
+            print(" ".join(cmd))
             # Ejecutar el comando
             result = subprocess.run(
                 cmd, 

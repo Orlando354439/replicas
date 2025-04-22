@@ -17,7 +17,8 @@ from app_ingest_dataset.ingestdataset import IngestDataset
 from app_ingest_tables.ingestr import IngestService
 from google.cloud import bigquery
 from urllib.parse import urlparse, parse_qs
-
+from app_ingest_dataset.Datasets.ObtainTables import Autenticador_Credencial as Autenticador
+from app_ingest_dataset.ingestdataset import IngestDataset
 import pandas as pd
 import io
 
@@ -36,28 +37,33 @@ async def obtain_datasets_tables(request: DatasetReplicationRequest) -> list:
     """
     
     try:
+
+        
         # Verificar que exista al menos una configuración de dataset
         if not request.dataset_replications or len(request.dataset_replications) == 0:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="No se ha proporcionado ninguna configuración de dataset en la solicitud"
             )
-        
-        # Obtener la primera configuración de dataset
-        dataset_config = request.dataset_replications[0]
-        
-        # Verificar que tiene origen
-        if not dataset_config.Source:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="No se ha seleccionado un origen"
-            )
             
         # Normalizar los datos según el tipo de origen
-        source_config = dataset_config.Source.dict()
-        
-        # Usar el nuevo servicio para obtener las tablas
-        return await IngestDataset.obtain_datasets_tables(source_config)
+        if request.dataset_replications[0].Source.type == "bigquery":
+            datos_normalizados = {
+                'type': request.dataset_replications[0].Source.type,
+                'ProjectId': request.dataset_replications[0].Source.ProjectId,
+                'Dataset': request.dataset_replications[0].Source.Dataset,
+                'credentials_path': request.dataset_replications[0].Source.credentials_path,
+                'location': request.dataset_replications[0].Source.location
+            }
+            autenticador = Autenticador(datos_normalizados)
+            tablas = autenticador.BQ_Autenticador()
+            return tablas
+
+        else:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Origen '{request.dataset_replications[0].Source.type}' no soportado para obtener tablas"
+            )
     except Exception as e:
         if isinstance(e, HTTPException):
             raise e
@@ -66,13 +72,17 @@ async def obtain_datasets_tables(request: DatasetReplicationRequest) -> list:
             detail=f"Error al obtener tablas del dataset: {str(e)}"
         )
 
+    """
+    Obtiene las tablas de un dataset origen y replica el dataset destino.
+    """
+
 async def batch_dataset_replicate(request: DatasetReplicationRequest):
     """
     Obtiene las tablas de múltiples datasets origen y replica todas al dataset destino en paralelo.
     """
     
     try:
-
+        
         # Verificar que exista al menos una configuración de dataset
         if not request.dataset_replications or len(request.dataset_replications) == 0:
             return {"error": "No se ha proporcionado ninguna configuración de dataset en la solicitud"}
@@ -83,28 +93,7 @@ async def batch_dataset_replicate(request: DatasetReplicationRequest):
         
         # Validar y crear tareas para cada dataset
         for i, dataset_config in enumerate(request.dataset_replications):
-            # Verificar que los tipos coinciden con lo seleccionado
-            source_type = dataset_config.Source.dict().get("type")
-            dest_type = dataset_config.Destination.dict().get("type")
-            
-            if source_type != dataset_config.Source.dict().get("type"):
-                formatted_results.append({
-                    "dataset_index": i,
-                    "status": "error",
-                    "details": f"La configuración de origen '{source_type}' no coincide con el origen seleccionado '{dataset_config.Source.dict().get("type")}'."
-                })
-                continue
-                
-            if dest_type != dataset_config.Destination.dict().get("type"):
-                formatted_results.append({
-                    "dataset_index": i,
-                    "status": "error",
-                    "details": f"La configuración de destino '{dest_type}' no coincide con el destino seleccionado '{dataset_config.Destination.dict().get("type")}'."
-                })
-                continue
-            
-            # Si todo es válido, crear una tarea para este dataset
-            task = process_dataset_replication(i, dataset_config)
+            task = asyncio.create_task(process_dataset_replication(i, dataset_config))
             tasks.append(task)
         
         # Ejecutar todas las tareas en paralelo
@@ -148,13 +137,12 @@ async def process_dataset_replication(index: int, dataset_config: DatasetReplica
         # Configurar parámetros adicionales
         schema_naming = dataset_config.schema_naming if hasattr(dataset_config, "schema_naming") else "direct"
         yes = dataset_config.yes if hasattr(dataset_config, "yes") else True
-        
         # Ejecutar replicación de todas las tablas
         tablas_results = await IngestDataset.run_dataset_replication(
             source_config, 
             dest_config, 
             tablas, 
-            schema_naming, 
+            schema_naming,
             yes
         )
         
@@ -180,4 +168,3 @@ async def api_batch_dataset_replicate(request: DatasetReplicationRequest):
     Endpoint para replicar todas las tablas de un dataset de origen a un dataset de destino.
     """
     return await batch_dataset_replicate(request)
-

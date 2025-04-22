@@ -12,12 +12,11 @@ import asyncio
 # Importar la función del nuevo servicio en lugar de ingest_logic
 from app_ingest_tables.modelos import Modelo
 from app_ingest_tables.ingestr import IngestService
-
 from google.cloud import bigquery
 from urllib.parse import urlparse, parse_qs
-
 import pandas as pd
 import io
+from app_ingest_tables.Server_Queries import Queries
 # Cargar variables de entorno
 load_dotenv()
 app = FastAPI()
@@ -42,6 +41,8 @@ async def batch_replicate(request: BatchReplicationRequest):
     """
     # Procesar la replicación
     formatted_results = []
+    
+    #Creación de tabla de destino
 
     # Crear una tarea asíncrona para cada replicación
     try:

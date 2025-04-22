@@ -7,14 +7,132 @@ import subprocess
 import time
 import multiprocessing
 import glob
-from typing import List, Dict, Optional, Any, Tuple
+from typing import List, Dict, Optional, Any, Tuple, Union
 from fastapi import UploadFile, HTTPException, status
+from app_ingest_dataset.ServerQueries import Queries
+from app_ingest_dataset.MappingsColumn import MainColumn
+from types import SimpleNamespace
 
 
 class IngestDataset:
     """
-    Servicio para replicación de datasets entre diferentes bases de datos.
+    Servicio para replicación de datasets entre BigQuery (origen) y SQL Server (destino).
     """
+    
+    @staticmethod
+    def construct_source_uri(source_config: Dict) -> str:
+        """
+        Construye el URI para la fuente BigQuery.
+        
+        Args:
+            source_config: Configuración del origen
+            
+        Returns:
+            str: URI formateado para BigQuery
+        """
+        credentials_path = source_config['credentials_path'].replace('\\', '/')
+        project_id = source_config['ProjectId']
+        source_uri = f"bigquery://{project_id}?credentials_path={credentials_path}"
+        
+        # Agregar location como un parámetro adicional si está presente
+        if "location" in source_config:
+            source_uri += f"&location={source_config['location']}"
+            
+        return source_uri
+    
+    @staticmethod
+    def construct_destination_uri(destination_config: Dict) -> str:
+        """
+        Construye el URI para el destino SQL Server.
+        
+        Args:
+            destination_config: Configuración del destino
+            
+        Returns:
+            str: URI formateado para SQL Server
+        """
+        return f"mssql://{destination_config['User']}:{destination_config['Password']}@{destination_config['Server']}:{destination_config['Port']}/{destination_config['Database']}?driver=ODBC+Driver+17+for+SQL+Server&TrustServerCertificate=yes"
+    
+    @staticmethod
+    def get_source_table(source_config: Dict) -> str:
+        """
+        Obtiene el nombre formateado de la tabla de origen (BigQuery).
+        
+        Args:
+            source_config: Configuración del origen
+            
+        Returns:
+            str: Nombre de tabla formateado
+        """
+        try:
+            # Determinar el nombre de la tabla en formato dataset.table sin ProjectId
+            if "Table" in source_config:
+                # Limpiar el nombre de la tabla si tiene prefijo de esquema (como dbo_)
+                table_name = source_config["Table"]
+                if "_" in table_name and not "." in table_name:
+                    parts = table_name.split('_', 1)
+                    if len(parts) > 1 and parts[0].lower() in ["dbo", "temp", "staging", "stg"]:
+                        # Si tiene un prefijo conocido de SQL Server, eliminarlo
+                        clean_table_name = parts[1]
+                        logging.info(f"Eliminando prefijo de esquema en origen: {table_name} -> {clean_table_name}")
+                        table_name = clean_table_name
+                
+                # Si no tiene punto, añadir el dataset
+                if "." not in table_name:
+                    return f"{source_config['Dataset']}.{table_name}"
+                else:
+                    # Si ya tiene formato dataset.tabla, usarlo directamente
+                    parts = table_name.split(".")
+                    if len(parts) == 3 and parts[0] == source_config.get('ProjectId', ''):
+                        # Si tiene formato project.dataset.table, extraer solo dataset.table
+                        return f"{parts[1]}.{parts[2]}"
+                    else:
+                        return table_name
+            return ""
+        except Exception as e:
+            logging.error(f"Error al obtener la tabla de origen: {str(e)}")
+            return ""
+    
+    @staticmethod
+    def get_destination_table(source_config_or_table_name: Union[Dict, str]) -> str:
+        """
+        Obtiene el nombre formateado de la tabla de destino (SQL Server).
+        
+        Args:
+            source_config_or_table_name: Configuración del origen o directamente el nombre de la tabla
+            
+        Returns:
+            str: Nombre de tabla formateado para SQL Server
+        """
+        try:
+            # Determinar el nombre de la tabla
+            if isinstance(source_config_or_table_name, dict):
+                # Si es un diccionario, extraer el nombre de la tabla
+                if "Table" in source_config_or_table_name:
+                    table_name = source_config_or_table_name["Table"].split(".")[-1]
+                else:
+                    return ""
+            else:
+                # Si es directamente una cadena, usarla como nombre de tabla
+                table_name = source_config_or_table_name.split(".")[-1]
+            
+            # Transformar para SQL Server: necesitamos formato esquema.tabla
+            # Si el nombre tiene un guion bajo, usar la primera parte como esquema
+            if "_" in table_name:
+                parts = table_name.split("_", 1)  # Dividir solo en el primer guion bajo
+                if len(parts) == 2:
+                    schema = parts[0]
+                    remaining = parts[1]
+                    return f"{schema}.{remaining}"
+                else:
+                    # Si no se puede dividir correctamente, usar dbo como esquema predeterminado
+                    return f"dbo.{table_name}"
+            else:
+                # Si no hay guion bajo, usar dbo como esquema predeterminado
+                return f"dbo.{table_name}"
+        except Exception as e:
+            logging.error(f"Error al obtener la tabla de destino: {str(e)}")
+            return ""
     
     @staticmethod
     def run_ingestr(config: Dict) -> Tuple[bool, str]:
@@ -37,76 +155,47 @@ class IngestDataset:
             if "location" in config["Source"]:
                 os.environ["BIGQUERY_LOCATION"] = config["Source"]["location"]
             
-            # Construir URIs
-            source_uri = ""
-            source_type = config["Source"].get("type")
-            if source_type == "bigquery":
-                credentials_path = config["Source"]["credentials_path"].replace('\\', '/')
-                # Asegurar que ProjectId está correctamente aislado en la URI
-                project_id = config['Source']['ProjectId']
-                source_uri = f"bigquery://{project_id}?credentials_path={credentials_path}"
+            # Construir URIs usando las funciones dedicadas
+            source_uri = IngestDataset.construct_source_uri(config["Source"])
+            destination_uri = IngestDataset.construct_destination_uri(config["Destination"])
+            
+            # Obtener nombres de tablas formateados
+            source_table = IngestDataset.get_source_table(config["Source"])
+            
+            # Verificar si la tabla existe en SQL Server
+            destination_table = IngestDataset.get_destination_table(config["Source"])
+            if destination_table:
+                # Verificar si la tabla existe en SQL Server
+                schema_name, table_name = destination_table.split('.')
                 
-                # Agregar location como un parámetro adicional si está presente
-                if "location" in config["Source"]:
-                    source_uri += f"&location={config['Source']['location']}"
-            else:
-                raise ValueError(f"Tipo de origen no soportado: {source_type}")
-            
-            destination_uri = ""
-            dest_type = config["Destination"].get("type")
-            if dest_type == "mssql":
-                destination_uri = f"mssql://{config['Destination']['User']}:{config['Destination']['Password']}@{config['Destination']['Server']}:{config['Destination']['Port']}/{config['Destination']['Database']}?driver=ODBC+Driver+17+for+SQL+Server&TrustServerCertificate=yes"
-            else:
-                raise ValueError(f"Tipo de destino no soportado: {dest_type}")
-            
-            # Obtener nombres de tablas - Enfoque simple que separa completamente ProjectId
-            source_table = ""
-            if source_type == "bigquery" and "Table" in config["Source"]:
-                # Determinar el nombre de la tabla en formato dataset.table sin ProjectId
-                if "." not in config["Source"]["Table"]:
-                    # Si no tiene punto, añadir solo el dataset
-                    source_table = f"{config['Source']['Dataset']}.{config['Source']['Table']}"
-                else:
-                    # Si ya tiene formato dataset.tabla, usarlo directamente
-                    # (pero asegurarse de no incluir ProjectId si ya estuviera incluido)
-                    parts = config["Source"]["Table"].split(".")
-                    if len(parts) == 3 and parts[0] == config['Source']['ProjectId']:
-                        # Si ya tiene project.dataset.table, extraer solo dataset.table
-                        source_table = f"{parts[1]}.{parts[2]}"
-                    elif len(parts) == 2:
-                        # Si tiene formato dataset.table, usarlo como está
-                        source_table = config["Source"]["Table"]
-                    else:
-                        # Para otros formatos, usar como está
-                        source_table = config["Source"]["Table"]
-            
-            # Transformar el nombre de la tabla para el destino 
-            destination_table = ""
-            if "Table" in config["Source"]:
-                # Para tablas de BigQuery, obtener solo el nombre de la tabla sin el dataset
-                if source_type == "bigquery":
-                    table_name = ""
-                    if "." in config["Source"]["Table"]:
-                        # Si tiene formato dataset.tabla o project.dataset.tabla, extraer solo la parte de la tabla
-                        table_name = config["Source"]["Table"].split(".")[-1]
-                    else:
-                        # Si es solo el nombre de la tabla, usarlo directamente
-                        table_name = config["Source"]["Table"]
+                # Establecer conexión con SQL Server
+                conexion = Queries(config["Destination"])
+                cursor, conn = conexion.SQL_Query()
+                
+                if cursor and conn:
+                    # Consulta para verificar si la tabla existe
+                    check_query = f"""
+                    SELECT COUNT(1) FROM INFORMATION_SCHEMA.TABLES 
+                    WHERE TABLE_SCHEMA = '{schema_name}' AND TABLE_NAME = '{table_name}'
+                    """
+                    cursor.execute(check_query)
+                    result = cursor.fetchone()[0]  # Obtenemos el conteo (0 o 1)
                     
-                    # Transformar el nombre para SQL Server: convertir el primer guion bajo a punto
-                    # Por ejemplo: "PalSch_PalTraProduccion" -> "PalSch.PalTraProduccion"
-                    if "_" in table_name:
-                        parts = table_name.split("_", 1)  # Dividir solo en el primer guion bajo
-                        if len(parts) == 2:
-                            schema = parts[0]
-                            remaining = parts[1]
-                            destination_table = f"{schema}.{remaining}"
-                    else:
-                        # Si no hay guion bajo, usar el nombre tal cual
-                        destination_table = table_name
+                    # Cerrar la conexión antes de continuar
+                    cursor.close()
+                    conn.close()
+                    
+                    if result == 0:  # La tabla no existe
+                        print(f"La tabla {destination_table} no existe. Creándola...")
+                        # Crear la tabla usando MainColumn
+                        destination_table = MainColumn(config)
+                        
+                        if destination_table is False:
+                            logging.error("Error al crear la tabla de destino.")
+                            return False, "Error al crear la tabla de destino."
+                        print(f"Tabla creada: {destination_table}")
                 else:
-                    # Para otros tipos de origen, usar el nombre como está
-                    destination_table = config["Source"]["Table"]
+                    logging.warning("No se pudo establecer conexión con SQL Server para verificar si la tabla existe.")
             
             # Construir el comando base
             cmd = [
@@ -116,63 +205,43 @@ class IngestDataset:
                 "--dest-uri", destination_uri,
             ]
             
-            # Añadir nombres de tablas si son necesarios
+            # Añadir nombres de tablas
             if source_table:
-                # En lugar de --source-table, usar --source-query con una consulta SELECT
-                # Esto evita que ingestr intente construir el ID completo de la tabla
-                query = f"SELECT * FROM `{source_table}`"
-                cmd.extend(["--source-query", query])
+                cmd.extend(["--source-table", source_table])
                 
             if destination_table:
                 cmd.extend(["--dest-table", destination_table])
             
-            # Agregar opciones adicionales si están presentes
+            # Agregar opciones adicionales
             if config.get("schema_naming"):
                 cmd.extend(["--schema-naming", config["schema_naming"]])
                 
-            if config.get("yes", True):
-                cmd.append("--yes")  # Modo no interactivo
+            # Siempre modo no interactivo
+            cmd.append("--yes")
             
-            # Configurar el ambiente para modo no interactivo
+            # Configurar el ambiente
             env = os.environ.copy()
             env['PYTHONUNBUFFERED'] = '1'
             env['INGESTR_NON_INTERACTIVE'] = '1'
             
             # Para depuración - imprimir variables clave
-            print("\n--- Valores de depuración ---")
-            print(f"Source URI: {source_uri}")
-            print(f"Consulta SQL: SELECT * FROM `{source_table}`")
-            print(f"Destination Table: {destination_table}")
-            print("----------------------------\n")
+            logging.info(f"Ejecutando comando: {' '.join(cmd)}")
+            print(f"Comando a ejecutar: {' '.join(cmd)}")
             
-            # Ejecutar el comando
-            try:
-                logging.info(f"Ejecutando comando: {' '.join(cmd)}")
-                print(f"Comando a ejecutar: {' '.join(cmd)}")
-                
-                result = subprocess.run(
-                    cmd, 
-                    capture_output=True, 
-                    text=True,
-                    env=env
-                )
-                
-                if result.returncode == 0:
-                    logging.info(f"Replicación exitosa: {result.stdout}")
-                    return True, result.stdout
-                else:
-                    error_msg = result.stderr if result.stderr else "Error desconocido"
-                    logging.error(f"Error en la replicación: {error_msg}")
-                    
-                    # Verificar si es un error específico de formato de tabla
-                    if "table_id must be a fully-qualified ID in standard SQL format" in error_msg:
-                        logging.error("Error de formato de tabla detectado. Intentando solución alternativa...")
-                        # Aquí podríamos implementar una solución alternativa en el futuro
-                    
-                    return False, f"Error en la ejecución: {error_msg}"
-            except Exception as e:
-                logging.error(f"Error ejecutando comando: {str(e)}")
-                return False, str(e)
+            result = subprocess.run(
+                cmd, 
+                capture_output=True, 
+                text=True,
+                env=env
+            )
+            
+            if result.returncode == 0:
+                logging.info(f"Replicación exitosa: {result.stdout}")
+                return True, result.stdout
+            else:
+                error_msg = result.stderr if result.stderr else "Error desconocido"
+                logging.error(f"Error en la replicación: {error_msg}")
+                return False, f"Error en la ejecución: {error_msg}"
 
         except Exception as e:
             logging.error(f"Error ejecutando ingestr: {str(e)}")
@@ -194,22 +263,11 @@ class IngestDataset:
             # Ejecutar la replicación
             success, log = IngestDataset.run_ingestr(config)
             
-            # Determinar el nombre a mostrar según el tipo de tabla
-            if isinstance(table, dict):
-                if "table_id" in table:
-                    # Nuevo formato con información del esquema
-                    table_name = table["table_id"]
-                    schema_name = table.get("schema", "default")
-                    display_name = f"{schema_name}.{table.get('table', table_name)}"
-                else:
-                    # Formato MSSQL existente
-                    table_name = table["table"]
-                    schema_name = table["schema"]
-                    display_name = f"{schema_name}.{table_name}"
+            # Determinar el nombre a mostrar
+            if isinstance(table, dict) and "table_id" in table:
+                display_name = table["table_id"]
             else:
-                # Formato simple (cadena)
-                table_name = table.split(".")[-1] if "." in table else table
-                display_name = table
+                display_name = table if isinstance(table, str) else str(table)
 
             # Devolver el resultado
             return {
@@ -219,16 +277,12 @@ class IngestDataset:
                 "details": log
             }
         except Exception as e:
-            # Determinar el nombre a mostrar para el error
-            if isinstance(table, dict):
-                if "table_id" in table:
-                    table_name = f"{table.get('schema', 'default')}.{table.get('table', table['table_id'])}"
-                else:
-                    table_name = f"{table['schema']}.{table['table']}"
-            else:
-                table_name = table.split(".")[-1] if "." in table else table
-                
             # Manejar errores
+            if isinstance(table, dict) and "table_id" in table:
+                table_name = table["table_id"]
+            else:
+                table_name = table if isinstance(table, str) else str(table)
+                
             return {
                 "table_index": i,
                 "table_name": table_name,
@@ -246,12 +300,12 @@ class IngestDataset:
         max_workers: int = 10
     ) -> List[Dict[str, Any]]:
         """
-        Procesa la replicación de todas las tablas de un dataset de origen a un dataset de destino.
+        Procesa la replicación de todas las tablas de un dataset de BigQuery a SQL Server.
         
         Args:
-            source_config: Configuración del dataset de origen
-            destination_config: Configuración del dataset de destino
-            tables: Lista de tablas a replicar (formato según el origen)
+            source_config: Configuración del dataset de origen (BigQuery)
+            destination_config: Configuración del dataset de destino (SQL Server)
+            tables: Lista de tablas a replicar
             schema_naming: Estrategia de nombrado de esquemas
             yes: Confirmar automáticamente
             max_workers: Número máximo de trabajadores concurrentes
@@ -262,10 +316,6 @@ class IngestDataset:
         results = []
         
         try:
-            # Procesar cada tabla según el tipo de origen
-            source_type = source_config.get("type")
-            dest_type = destination_config.get("type")
-            
             # Preparar las configuraciones para cada tabla
             table_configs = []
             
@@ -275,73 +325,24 @@ class IngestDataset:
                     table_source_config = source_config.copy()
                     table_dest_config = destination_config.copy()
                     
-                    # Configurar la tabla actual según el origen
-                    if source_type == "bigquery":
-                        # Para BigQuery, verificamos el formato de la tabla
-                        if isinstance(table, dict):
-                            # Nuevo formato con información del esquema
-                            table_id = table["table_id"]
-                            
-                            # Configurar la tabla de origen con el formato dataset.tabla
-                            table_source_config["Table"] = f"{source_config['Dataset']}.{table_id}"
-                            
-                            # Para el destino, usar el formato adecuado según el tipo
-                            if dest_type == "bigquery":
-                                table_dest_config["Table"] = f"{destination_config['Dataset']}.{table_id}"
-                            elif dest_type == "mssql":
-                                # Si la tabla tiene esquema detectado, usarlo
-                                if "schema" in table and table["schema"] != "default":
-                                    table_dest_config["Table"] = f"{table['schema']}.{table['table']}"
-                                else:
-                                    table_dest_config["Table"] = table_id
-                            else:
-                                table_dest_config["Table"] = table_id
-                        else:
-                            # Formato antiguo (cadena simple)
-                            # Para BigQuery, necesitamos asegurar que la tabla tenga el formato <dataset>.<table>
-                            if "." in table:
-                                # Si ya tiene formato dataset.tabla, usarla directamente
-                                table_source_config["Table"] = table
-                            else:
-                                # Si es solo el nombre de la tabla, agregar el dataset
-                                table_source_config["Table"] = f"{source_config['Dataset']}.{table}"
-                            
-                            # Para el destino, si también es BigQuery, usar el formato correcto
-                            if dest_type == "bigquery":
-                                if "." in table:
-                                    # Si la tabla origen ya tiene formato dataset.tabla, extraer solo la tabla
-                                    parts = table.split(".")
-                                    table_dest_config["Table"] = f"{destination_config['Dataset']}.{parts[-1]}"
-                                else:
-                                    table_dest_config["Table"] = f"{destination_config['Dataset']}.{table}"
-                            else:
-                                # Transformar el nombre para SQL Server
-                                table_name = table.split(".")[-1] if "." in table else table
-                                
-                                # Transformar formato: "PalSch_PalTraProduccion" -> "PalSch.PalTraProduccion"
-                                if "_" in table_name:
-                                    parts = table_name.split("_", 1)  # Dividir solo en el primer guion bajo
-                                    if len(parts) == 2:
-                                        schema = parts[0]
-                                        remaining = parts[1]
-                                        table_dest_config["Table"] = f"{schema}.{remaining}"
-                                else:
-                                    # Si no hay guion bajo, usar el nombre tal cual
-                                    table_dest_config["Table"] = table_name
-                    elif source_type == "mssql":
-                        # En MSSQL, tabla contiene schema y nombre de tabla
-                        table_source_config["Table"] = f"{table['schema']}.{table['table']}"
+                    # Configurar la tabla actual
+                    if isinstance(table, dict) and "table_id" in table:
+                        # Formato con información del ID de tabla
+                        table_id = table["table_id"]
+                        table_source_config["Table"] = f"{source_config['Dataset']}.{table_id}"
                         
-                        # Configurar el destino según su tipo
-                        if dest_type == "bigquery":
-                            # Para BigQuery, usamos un prefijo con guión bajo
-                            table_dest_config["Table"] = f"{table['schema']}_{table['table']}"
-                        elif dest_type == "mssql":
-                            # Para MSSQL como destino, usar también el esquema con punto
-                            table_dest_config["Table"] = f"{table['schema']}.{table['table']}"
+                        # Usar la función dedicada directamente con el nombre de tabla
+                        table_dest_config["Table"] = IngestDataset.get_destination_table(table_id)
+                    else:
+                        # Formato simple (string)
+                        table_name = table
+                        if "." not in table_name:
+                            table_source_config["Table"] = f"{source_config['Dataset']}.{table_name}"
                         else:
-                            # Para otros destinos, solo el nombre de la tabla
-                            table_dest_config["Table"] = table['table']
+                            table_source_config["Table"] = table_name
+                        
+                        # Usar la función dedicada directamente con el nombre de tabla
+                        table_dest_config["Table"] = IngestDataset.get_destination_table(table_name)
                     
                     # Configurar la replicación para esta tabla
                     config = {
@@ -356,9 +357,10 @@ class IngestDataset:
                     
                 except Exception as e:
                     # Capturar errores específicos por tabla
+                    table_name = table["table_id"] if isinstance(table, dict) and "table_id" in table else str(table)
                     results.append({
                         "table_index": i,
-                        "table_name": table['table'] if isinstance(table, dict) else (table.split(".")[-1] if "." in table else table),
+                        "table_name": table_name,
                         "status": "error",
                         "details": f"Error preparando configuración: {str(e)}"
                     })
@@ -416,110 +418,28 @@ class IngestDataset:
                 return False, "Error: Configuración de Source no encontrada"
                 
             if "Destination" not in replication_config:
-                
                 return False, "Error: Configuración de Destination no encontrada"
                 
             # Asegurarse de que tenemos los campos necesarios
-            for field in ["type", "Table"]:
-                if field not in replication_config["Source"]:
-                    return False, f"Error: Campo {field} no encontrado en Source"
-                    
-                if field not in replication_config["Destination"]:
-                    return False, f"Error: Campo {field} no encontrado en Destination"
+            required_fields = {
+                "Source": ["type", "ProjectId", "Dataset", "Table", "credentials_path"],
+                "Destination": ["type", "Server", "User", "Password", "Port", "Database"]
+            }
+            
+            for section, fields in required_fields.items():
+                for field in fields:
+                    if field not in replication_config[section]:
+                        return False, f"Error: Campo {field} no encontrado en {section}"
             
             # Buscar el archivo de credenciales
             if "credentials_path" in replication_config["Source"]:
-                # Buscar en ubicaciones alternativas si la ruta original no existe
-                credentials_path = IngestDataset.find_credentials_file(replication_config["Source"]["credentials_path"])
+                # Ya no usamos find_credentials_file
+                credentials_path = replication_config["Source"]["credentials_path"]
                 if credentials_path:
                     replication_config["Source"]["credentials_path"] = credentials_path
             
             # Ejecutar run_ingestr en un thread pool para evitar bloquear el bucle de eventos
-            return await asyncio.to_thread(IngestDataset.run_ingestr,  replication_config)
+            return await asyncio.to_thread(IngestDataset.run_ingestr, replication_config)
         except Exception as e:
-            raise Exception(f"Error en replicación: {str(e)}")
-
-    @staticmethod
-    async def obtain_datasets_tables(source_config: Dict) -> List:
-        """
-        Obtiene la lista de tablas en el dataset de origen especificado.
-        
-        Args:
-            source_config: Configuración del origen
-            
-        Returns:
-            List: Lista de tablas encontradas
-            
-        Raises:
-            HTTPException: Si ocurre un error durante la obtención de tablas
-        """
-        try:
-            source_type = source_config.get("type", "").lower()
-                
-            # Normalizar los datos según el tipo de origen
-            if source_type == "bigquery":
-                datos_normalizados = {
-                    'type': source_config["type"],
-                    'ProjectId': source_config["ProjectId"],
-                    'Dataset': source_config["Dataset"],
-                    'credentials_path': source_config["credentials_path"],
-                    'location': source_config.get("location", "us-central1")
-                }
-                # Usar la clase correcta Autenticador_Credencial en lugar de Autenticador
-                from app_ingest_dataset.Datasets.ObtainTables import Autenticador_Credencial
-                autenticador = Autenticador_Credencial(datos_normalizados)
-                tablas = autenticador.BQ_Autenticador()
-                return tablas
-
-            else:
-                raise HTTPException(
-                    status_code=status.HTTP_400_BAD_REQUEST,
-                    detail=f"Origen '{source_type}' no soportado para obtener tablas"
-                )
-        except Exception as e:
-            if isinstance(e, HTTPException):
-                raise e
-            raise HTTPException(
-                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                detail=f"Error al obtener tablas del dataset: {str(e)}"
-            )
-
-    @staticmethod
-    def find_credentials_file(original_path: str) -> str:
-        """
-        Busca el archivo de credenciales en ubicaciones alternativas si no existe en la ruta original.
-        
-        Args:
-            original_path: Ruta original del archivo de credenciales
-            
-        Returns:
-            str: Ruta válida del archivo de credenciales, o la original si no se encuentra
-        """
-        if os.path.exists(original_path):
-            return original_path
-            
-        # Intentar buscar en rutas relativas
-        base_name = os.path.basename(original_path)
-        possible_paths = [
-            f"./{base_name}",
-            f"./credentials/{base_name}",
-            f"../credentials/{base_name}",
-        ]
-        
-        # Buscar en el directorio actual y sus subdirectorios
-        for root, dirs, files in os.walk(".", topdown=True, followlinks=False):
-            if base_name in files:
-                found_path = os.path.join(root, base_name)
-                logging.info(f"Encontrado archivo de credenciales en: {found_path}")
-                return found_path
-                
-        # Si no se encuentra, intentar las rutas específicas
-        for path in possible_paths:
-            if os.path.exists(path):
-                logging.info(f"Encontrado archivo de credenciales en: {path}")
-                return path
-                
-        # Si no se encuentra en ninguna parte, devolver la ruta original
-        logging.warning(f"No se encontró el archivo de credenciales: {original_path}")
-        return original_path
-
+            logging.error(f"Error en process_replication: {str(e)}")
+            return False, f"Error en replicación: {str(e)}"
