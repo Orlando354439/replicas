@@ -46,11 +46,6 @@ def get_destination_table(destination_config: Dict) -> str:
 def SourceTable(config):
     try:
         if config['type'] == "bigquery":
-            """
-            Login = service_account.Credentials.from_service_account_file(config.credentials_path)
-            os.environ['GOOGLE_APPLICATION_CREDENTIALS'] = config.credentials_path
-            client = bigquery.Client(credentials=Login)
-            """
             # Usar directamente el objeto de configuración
             conexion = Queries(config)
             client = conexion.BQ_Query()

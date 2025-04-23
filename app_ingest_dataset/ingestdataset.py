@@ -65,32 +65,52 @@ class IngestDataset:
             str: Nombre de tabla formateado
         """
         try:
+            # Verificar que tengamos la información mínima necesaria
+            if "Table" not in source_config:
+                print("ERROR: No se encontró 'Table' en la configuración de origen")
+                return ""
+            
             # Determinar el nombre de la tabla en formato dataset.table sin ProjectId
-            if "Table" in source_config:
-                # Limpiar el nombre de la tabla si tiene prefijo de esquema (como dbo_)
-                table_name = source_config["Table"]
-                if "_" in table_name and not "." in table_name:
-                    parts = table_name.split('_', 1)
-                    if len(parts) > 1 and parts[0].lower() in ["dbo", "temp", "staging", "stg"]:
-                        # Si tiene un prefijo conocido de SQL Server, eliminarlo
-                        clean_table_name = parts[1]
-                        logging.info(f"Eliminando prefijo de esquema en origen: {table_name} -> {clean_table_name}")
-                        table_name = clean_table_name
-                
-                # Si no tiene punto, añadir el dataset
-                if "." not in table_name:
-                    return f"{source_config['Dataset']}.{table_name}"
-                else:
-                    # Si ya tiene formato dataset.tabla, usarlo directamente
-                    parts = table_name.split(".")
-                    if len(parts) == 3 and parts[0] == source_config.get('ProjectId', ''):
-                        # Si tiene formato project.dataset.table, extraer solo dataset.table
-                        return f"{parts[1]}.{parts[2]}"
-                    else:
-                        return table_name
-            return ""
+            table_name = source_config["Table"]
+            print(f"Procesando tabla de origen: {table_name}")
+            
+            # Limpiar el nombre de la tabla si tiene prefijo de esquema (como dbo_)
+            if "_" in table_name and not "." in table_name:
+                parts = table_name.split('_', 1)
+                if len(parts) > 1 and parts[0].lower() in ["dbo", "temp", "staging", "stg"]:
+                    # Si tiene un prefijo conocido de SQL Server, eliminarlo
+                    clean_table_name = parts[1]
+                    logging.info(f"Eliminando prefijo de esquema en origen: {table_name} -> {clean_table_name}")
+                    table_name = clean_table_name
+                    print(f"Tabla origen limpia: {table_name}")
+            
+            # Formato final de la tabla
+            result_table = table_name
+            
+            # Si no tiene punto, añadir el dataset
+            if "." not in result_table and "Dataset" in source_config:
+                result_table = f"{source_config['Dataset']}.{result_table}"
+                print(f"Añadiendo dataset a la tabla: {result_table}")
+            elif "." in result_table:
+                # Si ya tiene formato dataset.tabla, verificar si incluye el proyecto
+                parts = result_table.split(".")
+                if len(parts) == 3 and parts[0] == source_config.get('ProjectId', ''):
+                    # Si tiene formato project.dataset.table, extraer solo dataset.table
+                    result_table = f"{parts[1]}.{parts[2]}"
+                    print(f"Extrayendo dataset.table de project.dataset.table: {result_table}")
+            
+            print(f"Tabla de origen final: {result_table}")
+            return result_table
         except Exception as e:
             logging.error(f"Error al obtener la tabla de origen: {str(e)}")
+            print(f"ERROR en get_source_table: {str(e)}")
+            
+            # Intento de recuperación en caso de error
+            if "Table" in source_config and "Dataset" in source_config:
+                fallback = f"{source_config['Dataset']}.{source_config['Table']}"
+                print(f"Usando valor de recuperación: {fallback}")
+                return fallback
+            
             return ""
     
     @staticmethod
@@ -109,30 +129,46 @@ class IngestDataset:
             if isinstance(source_config_or_table_name, dict):
                 # Si es un diccionario, extraer el nombre de la tabla
                 if "Table" in source_config_or_table_name:
-                    table_name = source_config_or_table_name["Table"].split(".")[-1]
+                    # Extraer solo el nombre puro de la tabla sin dataset
+                    if "." in source_config_or_table_name["Table"]:
+                        table_name = source_config_or_table_name["Table"].split(".")[-1]
+                    else:
+                        table_name = source_config_or_table_name["Table"]
+                        
+                    print(f"Nombre puro de tabla extraído: {table_name}")
                 else:
+                    print("ERROR: No se encontró clave 'Table' en la configuración")
                     return ""
             else:
-                # Si es directamente una cadena, usarla como nombre de tabla
-                table_name = source_config_or_table_name.split(".")[-1]
-            
-            # Transformar para SQL Server: necesitamos formato esquema.tabla
-            # Si el nombre tiene un guion bajo, usar la primera parte como esquema
-            if "_" in table_name:
-                parts = table_name.split("_", 1)  # Dividir solo en el primer guion bajo
-                if len(parts) == 2:
-                    schema = parts[0]
-                    remaining = parts[1]
-                    return f"{schema}.{remaining}"
+                # Si es directamente una cadena, extraer solo el nombre de la tabla sin dataset
+                if "." in source_config_or_table_name:
+                    table_name = source_config_or_table_name.split(".")[-1]
                 else:
-                    # Si no se puede dividir correctamente, usar dbo como esquema predeterminado
-                    return f"dbo.{table_name}"
+                    table_name = source_config_or_table_name
+                    
+                print(f"Nombre puro de tabla extraído de string: {table_name}")
+            
+            # Verificar si tiene prefijo de dataset o esquema que debe eliminarse
+            if "_" in table_name:
+                parts = table_name.split("_", 1)
+                
+                # Si empieza con dbo_ convertir a formato dbo.
+                if parts[0].lower() == "dbo":
+                    result = f"dbo.{parts[1]}"
+                    print(f"Convertido dbo_ a dbo.: {result}")
+                    return result
+                
+                # Si el prefijo no es dbo, usar dbo como esquema
+                print(f"Usando dbo como esquema para tabla: {parts[1]}")
+                return f"dbo.{parts[1]}"
             else:
                 # Si no hay guion bajo, usar dbo como esquema predeterminado
+                print(f"No hay prefijo, usando dbo como esquema: dbo.{table_name}")
                 return f"dbo.{table_name}"
         except Exception as e:
             logging.error(f"Error al obtener la tabla de destino: {str(e)}")
-            return ""
+            print(f"ERROR en get_destination_table: {str(e)}")
+            return "dbo.default_table"  # Valor predeterminado seguro en caso de error
     
     @staticmethod
     def run_ingestr(config: Dict) -> Tuple[bool, str]:
@@ -146,6 +182,7 @@ class IngestDataset:
             Tuple[bool, str]: (Éxito, Log)
         """
         logging.info(f"Configuración de ingestión: {config}")
+        print(f"Configuración Source: {config['Source']}")
         
         try:
             # Configurar credenciales
@@ -161,11 +198,56 @@ class IngestDataset:
             
             # Obtener nombres de tablas formateados
             source_table = IngestDataset.get_source_table(config["Source"])
+            print(f"Tabla de origen (source_table): {source_table}")
+            
+            # GARANTIZAR que source_table nunca sea vacío
+            if not source_table and "Table" in config["Source"]:
+                print(f"Warning: source_table está vacío, intentando usar directamente de config: {config['Source']['Table']}")
+                source_table = config["Source"]["Table"]
+                # Si aún no tiene el dataset incluido, agregarlo
+                if "." not in source_table and "Dataset" in config["Source"]:
+                    source_table = f"{config['Source']['Dataset']}.{source_table}"
+                    print(f"Tabla origen corregida: {source_table}")
+            
+            # Obtener nombre de la tabla destino - importante usar el nombre puro y no pasar por get_destination_table
+            # Extraer el nombre puro de la tabla (sin dataset)
+            if "Table" in config["Source"]:
+                # Obtener el nombre de la tabla sin el dataset
+                if "." in config["Source"]["Table"]:
+                    pure_table_name = config["Source"]["Table"].split(".")[-1]
+                else:
+                    pure_table_name = config["Source"]["Table"]
+                    
+                # Eliminar prefijos de dataset si están presentes
+                if "_" in pure_table_name:
+                    # Intentar detectar si el prefijo es un dataset
+                    parts = pure_table_name.split("_", 1)
+                    if len(parts) == 2 and parts[0] == config["Source"].get("Dataset"):
+                        # Si el prefijo coincide con el dataset, eliminarlo
+                        pure_table_name = parts[1]
+                        print(f"Eliminando prefijo de dataset: {pure_table_name}")
+                
+                # Si empieza con dbo_ usar formato correcto
+                if pure_table_name.startswith("dbo_"):
+                    pure_table_name = "dbo." + pure_table_name[4:]
+                    print(f"Corrigiendo formato de esquema: {pure_table_name}")
+                # Si no tiene esquema, añadir dbo
+                elif "." not in pure_table_name:
+                    pure_table_name = f"dbo.{pure_table_name}"
+                    print(f"Añadiendo esquema dbo: {pure_table_name}")
+                    
+                destination_table = pure_table_name
+                # Actualizar la configuración
+                if "Destination" in config:
+                    config["Destination"]["Table"] = destination_table
+            else:
+                # Si no hay config["Source"]["Table"], intentar usar config["Destination"]["Table"]
+                destination_table = config["Destination"].get("Table", "")
+            
+            print(f"Tabla de destino final (destination_table): {destination_table}")
             
             # Verificar si la tabla existe en SQL Server
-            destination_table = IngestDataset.get_destination_table(config["Source"])
             if destination_table:
-                # Verificar si la tabla existe en SQL Server
                 schema_name, table_name = destination_table.split('.')
                 
                 # Establecer conexión con SQL Server
@@ -189,7 +271,6 @@ class IngestDataset:
                         print(f"La tabla {destination_table} no existe. Creándola...")
                         # Crear la tabla usando MainColumn
                         destination_table = MainColumn(config)
-                        
                         if destination_table is False:
                             logging.error("Error al crear la tabla de destino.")
                             return False, "Error al crear la tabla de destino."
@@ -208,9 +289,56 @@ class IngestDataset:
             # Añadir nombres de tablas
             if source_table:
                 cmd.extend(["--source-table", source_table])
-                
+                print(f"Añadiendo --source-table={source_table} al comando")
+            else:
+                error_msg = "ERROR: No se pudo determinar la tabla de origen (source_table está vacío)"
+                print(error_msg)
+                return False, error_msg
+            
+            # CORRECCIÓN AGRESIVA para forzar formato correcto de la tabla destino
             if destination_table:
+                # Extraer solo el nombre puro de la tabla (sin dataset)
+                if "." in destination_table:
+                    parts = destination_table.split(".")
+                    pure_table_name = parts[-1]
+                    # Verificar si hay un prefijo de dataset
+                    if len(parts) > 2 or (parts[0] != "dbo" and parts[0] != ""):
+                        print(f"Corrigiendo nombre de tabla inválido: {destination_table}")
+                        # Verificar si el nombre puro tiene prefijo dbo_
+                        if pure_table_name.startswith("dbo_"):
+                            pure_table_name = pure_table_name[4:]  # Eliminar prefijo dbo_
+                            print(f"Eliminando prefijo dbo_ de la tabla: {pure_table_name}")
+                        # Crear el nombre correcto
+                        destination_table = f"dbo.{pure_table_name}"
+                        # Actualizar en la configuración
+                        if "Destination" in config and "Table" in config["Destination"]:
+                            config["Destination"]["Table"] = destination_table
+                elif "_" in destination_table:
+                    # Si tiene formato dataset_table o dbo_table
+                    parts = destination_table.split("_", 1)
+                    if parts[0] != "dbo":
+                        # Si el prefijo no es dbo
+                        pure_table_name = parts[1] if len(parts) > 1 else destination_table
+                        destination_table = f"dbo.{pure_table_name}"
+                        print(f"Corrigiendo nombre de tabla con prefijo no-dbo: {destination_table}")
+                        # Actualizar en la configuración
+                        if "Destination" in config and "Table" in config["Destination"]:
+                            config["Destination"]["Table"] = destination_table
+                    else:
+                        # Si tiene prefijo dbo_, cambiarlo a dbo.
+                        pure_table_name = parts[1] if len(parts) > 1 else destination_table
+                        destination_table = f"dbo.{pure_table_name}"
+                        print(f"Cambiando dbo_ a dbo.: {destination_table}")
+                        # Actualizar en la configuración
+                        if "Destination" in config and "Table" in config["Destination"]:
+                            config["Destination"]["Table"] = destination_table
+                
+                # Verificación final
+                print(f"VERIFICACIÓN FINAL: Tabla destino = {destination_table}")
                 cmd.extend(["--dest-table", destination_table])
+                print(f"Añadiendo --dest-table={destination_table} al comando")
+            else:
+                print("Warning: No se ha especificado tabla de destino")
             
             # Agregar opciones adicionales
             if config.get("schema_naming"):
@@ -316,6 +444,21 @@ class IngestDataset:
         results = []
         
         try:
+            # Mostrar información de diagnóstico
+            print(f"Dataset de origen: {source_config.get('Dataset', 'No especificado')}")
+            print(f"Procesando {len(tables)} tablas")
+            
+            # Verificar que el origen tenga la información mínima necesaria
+            required_source_fields = ["type", "ProjectId", "Dataset", "credentials_path"]
+            missing_fields = [f for f in required_source_fields if f not in source_config]
+            if missing_fields:
+                error_msg = f"Faltan campos obligatorios en la configuración de origen: {', '.join(missing_fields)}"
+                print(f"ERROR: {error_msg}")
+                return [{
+                    "status": "error",
+                    "details": error_msg
+                }]
+            
             # Preparar las configuraciones para cada tabla
             table_configs = []
             
@@ -325,45 +468,116 @@ class IngestDataset:
                     table_source_config = source_config.copy()
                     table_dest_config = destination_config.copy()
                     
-                    # Configurar la tabla actual
+                    # Extraer el nombre real de la tabla (sin dataset)
                     if isinstance(table, dict) and "table_id" in table:
                         # Formato con información del ID de tabla
                         table_id = table["table_id"]
-                        table_source_config["Table"] = f"{source_config['Dataset']}.{table_id}"
                         
-                        # Usar la función dedicada directamente con el nombre de tabla
-                        table_dest_config["Table"] = IngestDataset.get_destination_table(table_id)
+                        # Asegurarse de que table_id no incluya el dataset
+                        # Si tiene formato 'dataset.table', extraer solo 'table'
+                        if "." in table_id:
+                            pure_table_name = table_id.split(".")[-1]
+                        else:
+                            pure_table_name = table_id
+                        
+                        # IMPORTANTE: Verificar que no esté vacío
+                        if not pure_table_name:
+                            print(f"Warning: Tabla #{i} tiene un nombre vacío, saltando")
+                            continue
+                            
+                        # Configuración para origen (BigQuery)
+                        table_source_config["Table"] = f"{source_config['Dataset']}.{pure_table_name}"
+                        
+                        # CORREGIDO: Formatear correctamente la tabla destino
+                        # Primero verificar si tiene prefijo dbo_
+                        if pure_table_name.startswith("dbo_"):
+                            # Convertir dbo_Tabla a dbo.Tabla
+                            dest_table = "dbo." + pure_table_name[4:]
+                        else:
+                            # Simplemente añadir esquema dbo
+                            dest_table = f"dbo.{pure_table_name}"
+                            
+                        table_dest_config["Table"] = dest_table
+                        print(f"#{i}: Configurando tabla destino: {dest_table} (Origen: {table_source_config['Table']})")
                     else:
                         # Formato simple (string)
-                        table_name = table
-                        if "." not in table_name:
-                            table_source_config["Table"] = f"{source_config['Dataset']}.{table_name}"
+                        if isinstance(table, str):
+                            table_name = table
+                            
+                            # Si está vacío, saltar
+                            if not table_name.strip():
+                                print(f"Warning: Tabla #{i} tiene un nombre vacío, saltando")
+                                continue
+                            
+                            # Si tiene formato 'dataset.table', extraer solo 'table'
+                            if "." in table_name:
+                                pure_table_name = table_name.split(".")[-1]
+                            else:
+                                pure_table_name = table_name
+                                
+                            # Configuración para origen (BigQuery)
+                            if "." not in table_name:
+                                table_source_config["Table"] = f"{source_config['Dataset']}.{pure_table_name}"
+                            else:
+                                table_source_config["Table"] = table_name
+                            
+                            # CORREGIDO: Formatear correctamente la tabla destino
+                            # Primero verificar si tiene prefijo dbo_
+                            if pure_table_name.startswith("dbo_"):
+                                # Convertir dbo_Tabla a dbo.Tabla
+                                dest_table = "dbo." + pure_table_name[4:]
+                            else:
+                                # Simplemente añadir esquema dbo
+                                dest_table = f"dbo.{pure_table_name}"
+                                
+                            table_dest_config["Table"] = dest_table
+                            print(f"#{i}: Configurando tabla destino: {dest_table} (Origen: {table_source_config['Table']})")
                         else:
-                            table_source_config["Table"] = table_name
+                            # Tipo desconocido
+                            print(f"Warning: Tabla #{i} tiene un formato no reconocido: {type(table)}, saltando")
+                            continue
                         
-                        # Usar la función dedicada directamente con el nombre de tabla
-                        table_dest_config["Table"] = IngestDataset.get_destination_table(table_name)
-                    
-                    # Configurar la replicación para esta tabla
-                    config = {
-                        "Source": table_source_config,
-                        "Destination": table_dest_config,
-                        "schema_naming": schema_naming,
-                        "yes": yes
-                    }
-                    
-                    # Agregar a la lista de configuraciones
-                    table_configs.append((i, table, config))
-                    
+                        # Configurar la replicación para esta tabla
+                        config = {
+                            "Source": table_source_config,
+                            "Destination": table_dest_config,
+                            "schema_naming": schema_naming,
+                            "yes": yes
+                        }
+                        
+                        # Verificación final que la tabla tenga todo lo necesario
+                        if "Table" not in config["Source"] or not config["Source"]["Table"]:
+                            print(f"ERROR: Configuración incompleta para tabla #{i}, falta Table en Source")
+                            continue
+                        
+                        if "Table" not in config["Destination"] or not config["Destination"]["Table"]:
+                            print(f"ERROR: Configuración incompleta para tabla #{i}, falta Table en Destination")
+                            continue
+                        
+                        # Agregar a la lista de configuraciones
+                        table_configs.append((i, table, config))
+                        print(f"Tabla #{i} configurada correctamente")
+                        
                 except Exception as e:
                     # Capturar errores específicos por tabla
                     table_name = table["table_id"] if isinstance(table, dict) and "table_id" in table else str(table)
+                    error_msg = f"Error preparando configuración: {str(e)}"
+                    print(f"ERROR en tabla #{i} ({table_name}): {error_msg}")
                     results.append({
                         "table_index": i,
                         "table_name": table_name,
                         "status": "error",
-                        "details": f"Error preparando configuración: {str(e)}"
+                        "details": error_msg
                     })
+            
+            # Verificar que tengamos tablas para procesar
+            if not table_configs:
+                return [{
+                    "status": "error", 
+                    "details": "No se encontraron tablas válidas para procesar"
+                }]
+            
+            print(f"Procesando {len(table_configs)} tablas configuradas correctamente")
             
             # Usar multiprocesamiento para ejecutar la replicación de todas las tablas en paralelo
             if table_configs:
@@ -386,10 +600,12 @@ class IngestDataset:
             
         except Exception as e:
             # Capturar errores generales
-            logging.error(f"Error en la replicación de dataset: {str(e)}")
+            error_msg = f"Error general en la replicación de dataset: {str(e)}"
+            logging.error(error_msg)
+            print(f"ERROR GENERAL: {error_msg}")
             return [{
                 "status": "error",
-                "details": f"Error general: {str(e)}"
+                "details": error_msg
             }]
 
     @staticmethod
