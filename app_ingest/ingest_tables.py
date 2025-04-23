@@ -49,12 +49,8 @@ class IngestTables:
                     "message": "✅ Replicación exitosa",
                     "details": stdout.decode() if stdout else None
                 }
-            else:
-                return {
-                    "success": False,
-                    "message": f"❌ Error en la replicación: {stderr.decode() if stderr else 'Error desconocido'}",
-                    "details": stderr.decode() if stderr else None
-                }
+        
+
                 
         except Exception as e:
             return {

@@ -35,7 +35,8 @@ def get_destination_table(destination_config: Dict) -> str:
         extract_schema = destination_config["Table"].split("_")
 
         eliminate_schema = extract_schema.pop(0)
-
+        if eliminate_schema.isnumeric():
+            
         join_schema = "_".join(extract_schema)
 
 
