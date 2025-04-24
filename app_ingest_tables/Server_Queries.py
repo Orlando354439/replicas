@@ -2,11 +2,31 @@ import os
 from google.cloud import bigquery
 from google.oauth2 import service_account
 import pyodbc
+import json
+from google.cloud import secretmanager
 
 
 class Queries():
     def __init__(self, config):
         self.config = config
+
+    def get_secret(self, secret_id: str) -> str:
+        """
+        Obtiene un secreto de Secret Manager.
+        
+        Args:
+            secret_id: ID del secreto en formato 'projects/{project_id}/secrets/{secret_id}/versions/{version}'
+            
+        Returns:
+            str: Contenido del secreto
+        """
+        try:
+            client = secretmanager.SecretManagerServiceClient()
+            response = client.access_secret_version(request={"name": secret_id})
+            return response.payload.data.decode("UTF-8")
+        except Exception as e:
+            print(f"Error al obtener el secreto: {str(e)}")
+            return None
 
     def BQ_Query(self):
         """
@@ -23,18 +43,32 @@ class Queries():
                     print("Error: El diccionario de configuración no tiene la clave 'credentials_path'")
                     return False
                 
-                credentials_path = source_config['credentials_path']
+                # Obtener las credenciales de Secret Manager
+                credentials_json = self.get_secret(source_config['credentials_path'])
+                if not credentials_json:
+                    return False
+                
+                # Crear credenciales desde el JSON
+                credentials_info = json.loads(credentials_json)
+                credentials = service_account.Credentials.from_service_account_info(credentials_info)
+                
             else:
                 # Si es un objeto, verificar atributos
                 if not hasattr(source_config, 'credentials_path'):
                     print("Error: El objeto de configuración no tiene el atributo 'credentials_path'")
                     return False
-                credentials_path = source_config.credentials_path
                 
-            # Usar el credentials_path para la autenticación    
-            Login = service_account.Credentials.from_service_account_file(credentials_path)
-            os.environ['GOOGLE_APPLICATION_CREDENTIALS'] = credentials_path
-            client = bigquery.Client(credentials=Login)
+                # Obtener las credenciales de Secret Manager
+                credentials_json = self.get_secret(source_config.credentials_path)
+                if not credentials_json:
+                    return False
+                
+                # Crear credenciales desde el JSON
+                credentials_info = json.loads(credentials_json)
+                credentials = service_account.Credentials.from_service_account_info(credentials_info)
+            
+            # Crear el cliente de BigQuery con las credenciales
+            client = bigquery.Client(credentials=credentials)
             return client
         except Exception as e:
             print(f"Error al conectar con BigQuery: {str(e)}")

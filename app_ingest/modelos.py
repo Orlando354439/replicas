@@ -1,36 +1,44 @@
-from pydantic import BaseModel
-from typing import List, Optional
+from pydantic import BaseModel, Field
+from typing import List, Optional, Literal
 
 class BigQuerySourceConfig(BaseModel):
-    type: str = "bigquery"
+    type: Literal["bigquery"] = "bigquery"
     ProjectId: str
     Dataset: str
-    credentials_path: str
-    location: str
+    credentials_path: str = Field(..., description="Ruta al archivo de credenciales o ID del secreto en Secret Manager (formato: projects/{project_id}/secrets/{secret_id}/versions/{version})")
+    location: str = "us-central1"
 
 class MSSQLDestinationConfig(BaseModel):
-    type: str = "mssql"
-    uri: str
-    table: str
+    type: Literal["mssql"] = "mssql"
+    Server: str
+    Database: str
+    User: str
+    Password: str = Field(..., description="Contraseña o ID del secreto en Secret Manager (formato: projects/{project_id}/secrets/{secret_id}/versions/{version})")
+    Port: int = 1433
 
 class DatasetReplicationConfig(BaseModel):
     Source: BigQuerySourceConfig
     Destination: MSSQLDestinationConfig
+    tables: List[str]
     schema_naming: str = "direct"
-    yes: bool = True
 
 class DatasetReplicationRequest(BaseModel):
-    dataset_replications: List[DatasetReplicationConfig]
+    source: BigQuerySourceConfig
+    destination: MSSQLDestinationConfig
+    tables: List[str]
+    schema_naming: str = "direct"
 
 class SQLSourceConfig(BaseModel):
-    uri: str
+    type: Literal["sql"] = "sql"
+    uri: str = Field(..., description="URI de conexión o ID del secreto en Secret Manager (formato: projects/{project_id}/secrets/{secret_id}/versions/{version})")
     table: str
 
 class SQLDestinationConfig(BaseModel):
-    uri: str
+    type: Literal["sql"] = "sql"
+    uri: str = Field(..., description="URI de conexión o ID del secreto en Secret Manager (formato: projects/{project_id}/secrets/{secret_id}/versions/{version})")
     table: str
 
 class ReplicationRequest(BaseModel):
-    source: SQLSourceConfig
-    destination: SQLDestinationConfig
+    source_table: str
+    destination_table: str
     schema_naming: str = "direct" 

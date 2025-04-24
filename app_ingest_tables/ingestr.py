@@ -11,6 +11,8 @@ from typing import List, Dict, Optional, Any, Tuple
 from fastapi import UploadFile, HTTPException, status
 from app_ingest_tables.Server_Queries import Queries
 from app_ingest_tables.MappingsColumn import MainColumn
+from google.cloud import secretmanager
+import json
 
 logger = logging.getLogger("ingest_service")
 
@@ -19,31 +21,61 @@ class IngestService:
     Servicio para replicación de datos entre diferentes bases de datos.
     """
     
+    @staticmethod
+    def get_secret(secret_id: str) -> str:
+        """
+        Obtiene un secreto de Secret Manager.
+        
+        Args:
+            secret_id: ID del secreto en formato 'projects/{project_id}/secrets/{secret_id}/versions/{version}'
+            
+        Returns:
+            str: Contenido del secreto
+        """
+        try:
+            client = secretmanager.SecretManagerServiceClient()
+            response = client.access_secret_version(request={"name": secret_id})
+            return response.payload.data.decode("UTF-8")
+        except Exception as e:
+            logger.error(f"Error al obtener el secreto: {str(e)}")
+            return None
 
     @staticmethod
     def construct_source_uri(source_config: Dict) -> str:
-
         source_type = source_config.get("type")
         
         if source_type == "bigquery":
-            return f"bigquery://{source_config['ProjectId']}?credentials_path={source_config['credentials_path'].replace('\\', '/')}&location={source_config['location']}"
-    
+            # Obtener las credenciales de Secret Manager
+            credentials_json = IngestService.get_secret(source_config['credentials_path'])
+            if not credentials_json:
+                raise ValueError("No se pudieron obtener las credenciales de Secret Manager")
+            
+            # Crear credenciales desde el JSON
+            credentials_info = json.loads(credentials_json)
+            credentials = service_account.Credentials.from_service_account_info(credentials_info)
+            
+            # Construir el URI
+            return f"bigquery://{source_config['ProjectId']}?credentials_info={json.dumps(credentials_info)}&location={source_config['location']}"
         else:
             raise ValueError(f"Tipo de origen no soportado: {source_type}")
 
     @staticmethod
     def construct_destination_uri(destination_config: Dict) -> str:
-        
         dest_type = destination_config.get("type")
         
         if dest_type == "mssql":
+            # Obtener la contraseña de Secret Manager si está en formato de secreto
+            password = destination_config['Password']
+            if password.startswith('projects/'):
+                password = IngestService.get_secret(password)
+                if not password:
+                    raise ValueError("No se pudo obtener la contraseña de Secret Manager")
             
             # Formato estándar de mssql para ingestr con parámetros adicionales de seguridad
-            return f"mssql://{destination_config['User']}:{destination_config['Password']}@{destination_config['Server']}:{destination_config['Port']}/{destination_config['Database']}?driver=ODBC+Driver+17+for+SQL+Server&TrustServerCertificate=yes"
-                
+            return f"mssql://{destination_config['User']}:{password}@{destination_config['Server']}:{destination_config['Port']}/{destination_config['Database']}?driver=ODBC+Driver+17+for+SQL+Server&TrustServerCertificate=yes"
         else:
             raise ValueError(f"Tipo de destino no soportado: {dest_type}")
-    
+
     @staticmethod
     def get_source_table(source_config: Dict) -> str:
         try:
@@ -95,10 +127,16 @@ class IngestService:
         logging.info(f"Configuración de ingestión: {config}")
         
         try:
-            # Buscar el archivo de credenciales en diferentes ubicaciones
-        
-            os.environ["GOOGLE_APPLICATION_CREDENTIALS"] = config["Source"]["credentials_path"]
-            config["Source"]["credentials_path"] = config["Source"]["credentials_path"]
+            # Obtener las credenciales de Secret Manager
+            credentials_json = IngestService.get_secret(config["Source"]["credentials_path"])
+            if not credentials_json:
+                return False, "No se pudieron obtener las credenciales de Secret Manager"
+            
+            # Crear credenciales desde el JSON
+            credentials_info = json.loads(credentials_json)
+            
+            # Configurar variables de entorno
+            os.environ["GOOGLE_APPLICATION_CREDENTIALS_JSON"] = credentials_json
             
             # Configurar la ubicación de BigQuery si se proporciona
             if "location" in config["Source"]:
@@ -113,68 +151,38 @@ class IngestService:
             cursor, conn = conexion.SQL_Query()
             destination_table = IngestService.get_destination_table(config["Source"])
             
-            # Consulta para verificar si la tabla existe (usando INFORMATION_SCHEMA)
-            # Esto es más seguro que hacer SELECT * FROM tabla directamente
+            # Consulta para verificar si la tabla existe
             schema_name, table_name = destination_table.split('.')
             check_query = f"""
             SELECT COUNT(1) FROM INFORMATION_SCHEMA.TABLES 
             WHERE TABLE_SCHEMA = '{schema_name}' AND TABLE_NAME = '{table_name}'
             """
             cursor.execute(check_query)
-            result = cursor.fetchone()[0]  # Obtenemos el conteo (0 o 1)
+            result = cursor.fetchone()[0]
             
-            if result == 0:  # La tabla no existe
-                # Cerrar la conexión antes de continuar
-                
+            if result == 0:
                 cursor.close()
                 conn.close()
-                # Crear la tabla usando MainColumn
                 destination_table = MainColumn(config)
-            print(destination_table)
-            # Construir el comando base
+            
+            # Construir el comando
             cmd = [
                 "ingestr",
                 "ingest",
                 "--source-uri", source_uri,
                 "--dest-uri", destination_uri,
+                "--source-table", source_table,
+                "--dest-table", destination_table,
+                "--yes"
             ]
-
-        
-            # Añadir nombres de tablas si son necesarios
-            if source_table:
-                cmd.extend(["--source-table", source_table])
-                
-            if destination_table:
-                cmd.extend(["--dest-table", destination_table])
             
-            # Agregar opciones adicionales si están presentes
-            if config.get("schema_naming"):
-                cmd.extend(["--schema-naming", config["schema_naming"]])
-                
-            if config.get("yes", True):
-                cmd.append("--yes")  # Modo no interactivo
-            
-            # Configurar el ambiente para modo no interactivo
+            # Configurar el ambiente
             env = os.environ.copy()
             env['PYTHONUNBUFFERED'] = '1'
             env['INGESTR_NON_INTERACTIVE'] = '1'
             
-            # Opciones específicas para BigQuery como destino
-            if config["Destination"].get("type") == "bigquery":
-                # Usar las APIs directas en lugar de SQLAlchemy para BigQuery
-                env['INGESTR_USE_BQ_API'] = '1'
-                
-                # Si hay una ubicación específica, asegurarse de que se use
-                if "location" in config["Destination"]:
-                    env['BIGQUERY_LOCATION'] = config["Destination"]["location"]
-            
             logging.info(f"Ejecutando comando: {' '.join(cmd)}")
-            logging.info(f"Variables de entorno importantes: GOOGLE_APPLICATION_CREDENTIALS={os.environ.get('GOOGLE_APPLICATION_CREDENTIALS')}, BIGQUERY_LOCATION={os.environ.get('BIGQUERY_LOCATION')}")
             
-            # Para diagnóstico, mostrar información adicional
-            logging.info(f"Tabla origen: {source_table}, Tabla destino: {destination_table}")
-            logging.info(f"URI origen: {source_uri}, URI destino: {destination_uri}")
-            print(" ".join(cmd))
             # Ejecutar el comando
             result = subprocess.run(
                 cmd, 

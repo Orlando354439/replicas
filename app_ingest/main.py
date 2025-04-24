@@ -17,6 +17,7 @@ from app_ingest.modelos import (
     SQLDestinationConfig,
     ReplicationRequest
 )
+from google.cloud import secretmanager
 
 # Configurar logging
 logging.basicConfig(
@@ -37,6 +38,27 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+def get_secret(secret_id: str) -> str:
+    """
+    Obtiene un secreto de Secret Manager.
+    
+    Args:
+        secret_id: ID del secreto en formato 'projects/{project_id}/secrets/{secret_id}/versions/{version}'
+        
+    Returns:
+        str: Contenido del secreto
+    """
+    try:
+        client = secretmanager.SecretManagerServiceClient()
+        response = client.access_secret_version(request={"name": secret_id})
+        return response.payload.data.decode("UTF-8")
+    except Exception as e:
+        logger.error(f"Error al obtener el secreto: {str(e)}")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Error al obtener el secreto: {str(e)}"
+        )
+
 # Endpoints para Dataset
 @app.post("/dataset/replicate")
 async def replicate_dataset(request: DatasetReplicationRequest):
@@ -45,6 +67,14 @@ async def replicate_dataset(request: DatasetReplicationRequest):
     """
     logger.info(f"Iniciando replicación de dataset: {request}")
     try:
+        # Obtener credenciales de Secret Manager
+        if request.source.credentials_path.startswith('projects/'):
+            request.source.credentials_path = get_secret(request.source.credentials_path)
+        
+        # Obtener contraseña de SQL Server de Secret Manager
+        if request.destination.Password.startswith('projects/'):
+            request.destination.Password = get_secret(request.destination.Password)
+        
         ingest_dataset = IngestDataset()
         logger.info("Procesando replicación del dataset...")
         result = await ingest_dataset.process_dataset_replication(request)
@@ -66,12 +96,10 @@ async def replicate_tables(request: ReplicationRequest):
     logger.info(f"Iniciando replicación de tablas: {request}")
     try:
         ingest_tables = IngestTables()
-        logger.info(f"Replicando tabla {request.source.table} a {request.destination.table}")
+        logger.info(f"Replicando tabla {request.source_table} a {request.destination_table}")
         result = await ingest_tables.replicate(
-            source_uri=request.source.uri,
-            dest_uri=request.destination.uri,
-            source_table=request.source.table,
-            dest_table=request.destination.table,
+            source_table=request.source_table,
+            dest_table=request.destination_table,
             schema_naming=request.schema_naming
         )
         logger.info(f"Replicación de tablas completada exitosamente: {result}")
@@ -91,6 +119,14 @@ async def replicate_sql(request: ReplicationRequest):
     """
     logger.info(f"Iniciando replicación SQL: {request}")
     try:
+        # Obtener credenciales de Secret Manager
+        if request.source.credentials_path.startswith('projects/'):
+            request.source.credentials_path = get_secret(request.source.credentials_path)
+        
+        # Obtener contraseña de SQL Server de Secret Manager
+        if request.destination.Password.startswith('projects/'):
+            request.destination.Password = get_secret(request.destination.Password)
+        
         replicate_service = ReplicateService()
         logger.info(f"Replicando tabla SQL {request.source.table} a {request.destination.table}")
         result = await replicate_service.replicate(

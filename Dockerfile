@@ -16,6 +16,7 @@ RUN apt-get update && apt-get install -y \
     msodbcsql17 \
     mssql-tools \
     && rm -rf /var/lib/apt/lists/*
+
 # Copiar requirements.txt
 COPY requirements.txt .
 
@@ -34,12 +35,12 @@ RUN mkdir -p /opt/credentials
 # Copiar solo los archivos necesarios
 COPY app_ingest/ /app/app_ingest/
 
-
 # El archivo .env es opcional, se puede montar como volumen en docker-compose
 # COPY .env /app/
 
-# Exponer el puerto de la aplicación
-EXPOSE 8001
+# Exponer el puerto de la aplicación (Cloud Run usará la variable PORT)
+ENV PORT=8080
+EXPOSE ${PORT}
 
 # Comando para iniciar la aplicación
-CMD ["uvicorn", "app_ingest.main:app", "--host", "0.0.0.0", "--port", "8001"] 
+CMD exec uvicorn app_ingest.main:app --host 0.0.0.0 --port ${PORT} 

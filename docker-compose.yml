@@ -4,7 +4,7 @@ services:
   ingest-api:
     build: .
     ports:
-      - "8001:8001"
+      - "8080:8080"
     environment:
       - GOOGLE_APPLICATION_CREDENTIALS=/opt/credentials/dfor-prj-dev-ae187863db16.json
     volumes:
