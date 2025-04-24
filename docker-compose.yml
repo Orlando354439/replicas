@@ -4,11 +4,11 @@ services:
   ingest-api:
     build: .
     ports:
-      - "8001:8000"
-    volumes:
-      - .:/app
+      - "8000:8000"
     environment:
-      - PYTHONUNBUFFERED=1
+      - GOOGLE_APPLICATION_CREDENTIALS=/opt/credentials/dfor-prj-dev-ae187863db16.json
+    volumes:
+      - ./app_ingest/credentials:/opt/credentials:ro
     restart: unless-stopped
     networks:
       - ingest-network
