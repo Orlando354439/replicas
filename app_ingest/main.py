@@ -148,4 +148,5 @@ async def replicate_sql(request: ReplicationRequest):
 if __name__ == "__main__":
     logger.info("Iniciando servidor FastAPI...")
     import uvicorn
-    uvicorn.run(app, host="0.0.0.0", port=8001) 
+    port = int(os.getenv("PORT", 8080))
+    uvicorn.run(app, host="0.0.0.0", port=port) 
