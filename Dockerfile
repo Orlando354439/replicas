@@ -2,12 +2,20 @@ FROM python:3.10-slim
 
 WORKDIR /app
 
-# Instalar dependencias del sistema
+# Instalar dependencias del sistema y el driver ODBC
 RUN apt-get update && apt-get install -y \
     build-essential \
+    curl \
+    gnupg2 \
+    && curl https://packages.microsoft.com/keys/microsoft.asc | apt-key add - \
+    && curl https://packages.microsoft.com/config/debian/11/prod.list > /etc/apt/sources.list.d/mssql-release.list \
+    && apt-get update \
+    && ACCEPT_EULA=Y apt-get install -y \
+    unixodbc \
     unixodbc-dev \
+    msodbcsql17 \
+    mssql-tools \
     && rm -rf /var/lib/apt/lists/*
-
 # Copiar requirements.txt
 COPY requirements.txt .
 
@@ -21,15 +29,17 @@ RUN pip install ingestr==0.13.20
 
 # Crear directorios necesarios
 RUN mkdir -p /app/app_ingest
+RUN mkdir -p /opt/credentials
 
 # Copiar solo los archivos necesarios
 COPY app_ingest/ /app/app_ingest/
+
 
 # El archivo .env es opcional, se puede montar como volumen en docker-compose
 # COPY .env /app/
 
 # Exponer el puerto de la aplicación
-EXPOSE 8000
+EXPOSE 8001
 
 # Comando para iniciar la aplicación
-CMD ["uvicorn", "app_ingest.main:app", "--host", "0.0.0.0", "--port", "8000"] 
+CMD ["uvicorn", "app_ingest.main:app", "--host", "0.0.0.0", "--port", "8001"] 
