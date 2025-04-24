@@ -1,6 +1,9 @@
 import subprocess
 import asyncio
+import logging
 from typing import Dict, Any
+
+logger = logging.getLogger(__name__)
 
 class ReplicateService:
     async def replicate(
@@ -35,6 +38,14 @@ class ReplicateService:
                 "--schema-naming", schema_naming
             ]
             
+            logger.info(f"Ejecutando comando ingestr con los siguientes parámetros:")
+            logger.info(f"  - source_uri: {source_uri}")
+            logger.info(f"  - dest_uri: {dest_uri}")
+            logger.info(f"  - source_table: {source_table}")
+            logger.info(f"  - dest_table: {dest_table}")
+            logger.info(f"  - schema_naming: {schema_naming}")
+            logger.info(f"Comando completo: {' '.join(cmd)}")
+            
             # Ejecutar el comando de forma asíncrona
             process = await asyncio.create_subprocess_exec(
                 *cmd,
@@ -42,22 +53,28 @@ class ReplicateService:
                 stderr=asyncio.subprocess.PIPE
             )
             
+            logger.info("Comando ingestr iniciado, esperando resultado...")
             stdout, stderr = await process.communicate()
             
             if process.returncode == 0:
+                logger.info("Comando ingestr ejecutado exitosamente")
+                logger.debug(f"Salida estándar: {stdout.decode() if stdout else 'No hay salida'}")
                 return {
                     "success": True,
                     "message": "✅ Replicación exitosa",
                     "details": stdout.decode() if stdout else None
                 }
             else:
+                error_msg = stderr.decode() if stderr else "Error desconocido"
+                logger.error(f"Error en la ejecución de ingestr: {error_msg}")
                 return {
                     "success": False,
-                    "message": f"❌ Error en la replicación: {stderr.decode() if stderr else 'Error desconocido'}",
-                    "details": stderr.decode() if stderr else None
+                    "message": f"❌ Error en la replicación: {error_msg}",
+                    "details": error_msg
                 }
                 
         except Exception as e:
+            logger.error(f"Error inesperado al ejecutar ingestr: {str(e)}", exc_info=True)
             return {
                 "success": False,
                 "message": f"❌ Error inesperado: {str(e)}",

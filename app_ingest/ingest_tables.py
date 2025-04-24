@@ -42,7 +42,7 @@ class IngestTables:
             # Agregar la tabla de destino solo si no es MSSQL
             # if not dest_uri.startswith("mssql://"):
             if dest_table:
-                    cmd.extend(["--dest-table", dest_table])
+                     cmd.extend(["--dest-table", dest_table])
             
             # Agregar schema naming si se especifica
             if schema_naming:
