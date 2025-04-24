@@ -115,11 +115,16 @@ class IngestTables:
                 "--yes",
                 "--source-uri", source_uri,
                 "--dest-uri", dest_uri,
+                
             ]
             
-            # Agregar la tabla de origen como query
+            # Agregar la tabla de origen
             if source_table:
-                cmd.extend(["--source-table", f"query:select * from {source_table}"])
+                # Si la tabla comienza con un número, usar backticks en la consulta SQL
+                if source_table[0].isdigit():
+                    cmd.extend(["--source-table", f"query:select * from `{source_table}`"])
+                else:
+                    cmd.extend(["--source-table", source_table])
             
             # Agregar la tabla de destino
             if dest_table:

@@ -39,7 +39,7 @@ COPY app_ingest/ /app/app_ingest/
 # COPY .env /app/
 
 # Exponer el puerto de la aplicación (Cloud Run usará la variable PORT)
-ENV PORT=8080
+ENV PORT=8001
 EXPOSE ${PORT}
 
 # Comando para iniciar la aplicación

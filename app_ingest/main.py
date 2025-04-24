@@ -65,19 +65,31 @@ async def replicate_dataset(request: DatasetReplicationRequest):
     """
     Endpoint para replicar un dataset completo
     """
-    logger.info(f"Iniciando replicación de dataset: {request}")
+    logger.info(f"Iniciando replicación de dataset")
     try:
-        # Obtener credenciales de Secret Manager
+        # Validar que el request no sea nulo
+        if not request:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="No se ha proporcionado ninguna configuración de dataset en la solicitud"
+            )
+        
+        # Obtener credenciales de Secret Manager si es necesario
         if request.source.credentials_path.startswith('projects/'):
             request.source.credentials_path = get_secret(request.source.credentials_path)
         
-        # Obtener contraseña de SQL Server de Secret Manager
+        # Obtener contraseña de SQL Server de Secret Manager si es necesario
         if request.destination.Password.startswith('projects/'):
             request.destination.Password = get_secret(request.destination.Password)
         
         ingest_dataset = IngestDataset()
         logger.info("Procesando replicación del dataset...")
-        result = await ingest_dataset.process_dataset_replication(request)
+        result = await ingest_dataset.process_dataset_replication(
+            source_id=request.source,
+            destination_id=request.destination,
+            schema_naming=request.schema_naming,
+            yes=request.yes
+        )
         logger.info(f"Replicación de dataset completada exitosamente: {result}")
         return result
     except Exception as e:
