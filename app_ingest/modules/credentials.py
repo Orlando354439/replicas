@@ -81,7 +81,7 @@ class CredentialsManager:
                 
                 # Crear URL de conexión
                 connection_url = URL.create(
-                    "mssql+pyodbc",
+                    "mssql",
                     username=username,
                     password=password,
                     host=server,

@@ -1,5 +1,5 @@
 from pydantic import BaseModel, Field
-from typing import List, Optional, Literal
+from typing import List, Optional, Literal, Union
 
 class BigQuerySourceConfig(BaseModel):
     type: Literal["bigquery"] = "bigquery"
@@ -24,10 +24,11 @@ class DatasetReplicationConfig(BaseModel):
     yes: bool = True
 
 class DatasetReplicationRequest(BaseModel):
-    source: BigQuerySourceConfig
-    destination: MSSQLDestinationConfig
-    schema_naming: str = "direct"
+    dataset: str = Field(..., description="Nombre del dataset a replicar")
+    schema: str = Field(..., description="Esquema de destino donde se replicarán las tablas")
+    schema_naming: str = "direct"# Mantenemos los campos originales para compatibilidad pero los hacemos opcionales
     yes: bool = True
+
 class SQLSourceConfig(BaseModel):
     type: Literal["sql"] = "sql"
     uri: str = Field(..., description="URI de conexión o ID del secreto en Secret Manager (formato: projects/{project_id}/secrets/{secret_id}/versions/{version})")
@@ -42,3 +43,7 @@ class ReplicationRequest(BaseModel):
     source_table: str
     destination_table: str
     schema_naming: str = "direct" 
+
+class CSVSourceConfig(BaseModel):
+    type: Literal["csv"] = "csv"
+    path: str = Field(..., description="Ruta al archivo CSV")

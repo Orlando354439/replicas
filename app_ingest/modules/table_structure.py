@@ -118,7 +118,7 @@ class TableStructureManager:
             
             # Obtener conexión
             conn = self.credentials_manager.get_sql_server_connection()
-            
+            print('PASA')
             # Consulta para obtener la estructura de la tabla
             query = text("""
                 SELECT 
@@ -150,6 +150,7 @@ class TableStructureManager:
                     'is_nullable': row.is_nullable
                 }
                 columns.append(column)
+                print(column)
             
             if not columns:
                 logger.warning(f"No se encontró la tabla {table_name} en la base de datos datalake")

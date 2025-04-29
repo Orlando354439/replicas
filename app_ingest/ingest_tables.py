@@ -40,6 +40,7 @@ class IngestTables:
                 
             # Si la tabla está vacía y se creó la estructura, no es necesario ejecutar ingestr
             if structure_result["details"] is not None:
+                
                 return structure_result
 
             # Ejecutar ingestr

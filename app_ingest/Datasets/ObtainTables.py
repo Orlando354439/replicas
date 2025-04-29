@@ -1,11 +1,17 @@
 from google.cloud import bigquery
 from typing import Dict, List
+import os
+import csv
+import logging
+
+logger = logging.getLogger(__name__)
 
 class Autenticador_Credencial:
     def __init__(self, datos_normalizados: Dict):
         self.datos_normalizados = datos_normalizados
         self.client = None
-
+        # Usar variable de entorno CSV_DIR definida en docker-compose.yml
+        
     def BQ_Autenticador(self) -> List[str]:
         """
         Autentica con BigQuery y obtiene las tablas del dataset.
@@ -24,4 +30,6 @@ class Autenticador_Credencial:
             return [table.table_id for table in tables]
 
         except Exception as e:
-            raise Exception(f"Error al obtener tablas de BigQuery: {str(e)}") 
+            raise Exception(f"Error al obtener tablas de BigQuery: {str(e)}")
+            
+    

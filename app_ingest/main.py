@@ -8,6 +8,7 @@ from dotenv import load_dotenv
 from app_ingest.ingest_replicate import ReplicateService
 from app_ingest.ingest_dataset import IngestDataset
 from app_ingest.ingest_tables import IngestTables
+import pandas as pd
 from app_ingest.modelos import (
     BigQuerySourceConfig,
     MSSQLDestinationConfig,
@@ -15,9 +16,13 @@ from app_ingest.modelos import (
     DatasetReplicationRequest,
     SQLSourceConfig,
     SQLDestinationConfig,
-    ReplicationRequest
+    ReplicationRequest,
+    CSVSourceConfig
 )
 from google.cloud import secretmanager
+
+# Cargar variables de entorno
+load_dotenv()
 
 # Configurar logging
 logging.basicConfig(
@@ -26,7 +31,10 @@ logging.basicConfig(
 )
 logger = logging.getLogger(__name__)
 
-load_dotenv()
+# Mostrar información sobre la configuración CSV (configurada en docker-compose.yml)
+csv_dir = os.environ.get('CSV_DIR', 'No configurado - usando valor por defecto')
+logger.info(f"Variable de entorno CSV_DIR: {csv_dir}")
+
 app = FastAPI(title="Ingest API", description="API para ingest de datos")
 
 # Configurar CORS
@@ -68,26 +76,12 @@ async def replicate_dataset(request: DatasetReplicationRequest):
     logger.info(f"Iniciando replicación de dataset")
     try:
         # Validar que el request no sea nulo
-        if not request:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="No se ha proporcionado ninguna configuración de dataset en la solicitud"
-            )
-        
-        # Obtener credenciales de Secret Manager si es necesario
-        if request.source.credentials_path.startswith('projects/'):
-            request.source.credentials_path = get_secret(request.source.credentials_path)
-        
-        # Obtener contraseña de SQL Server de Secret Manager si es necesario
-        if request.destination.Password.startswith('projects/'):
-            request.destination.Password = get_secret(request.destination.Password)
-        
         ingest_dataset = IngestDataset()
-        logger.info("Procesando replicación del dataset...")
+        logger.info(f"Procesando replicación del dataset {request.dataset}")
         result = await ingest_dataset.process_dataset_replication(
-            source_id=request.source,
-            destination_id=request.destination,
+            dataset_id=request.dataset,
             schema_naming=request.schema_naming,
+            csv_file=request.csv_file,
             yes=request.yes
         )
         logger.info(f"Replicación de dataset completada exitosamente: {result}")
@@ -98,6 +92,13 @@ async def replicate_dataset(request: DatasetReplicationRequest):
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=str(e)
         )
+
+"""
+Se pude crear un endpoint difermte para pdoer replicas la cantidad de tablas que se requieran sin necesidad de crear un endpoint por cada tabla o replicar un dataset completo.
+
+O podemos darle la opción de replicar un 'dataset' completo, pero este dataset puede ser un archivo .csv.
+"""
+
 
 # Endpoints para Tables
 @app.post("/tables/replicate")
@@ -162,3 +163,4 @@ if __name__ == "__main__":
     import uvicorn
     port = int(os.getenv("PORT", 8080))
     uvicorn.run(app, host="0.0.0.0", port=port) 
+
