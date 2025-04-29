@@ -21,13 +21,13 @@ class DatasetReplicationConfig(BaseModel):
     Destination: MSSQLDestinationConfig
     tables: List[str]
     schema_naming: str = "direct"
+    yes: bool = True
 
 class DatasetReplicationRequest(BaseModel):
     source: BigQuerySourceConfig
     destination: MSSQLDestinationConfig
-    tables: List[str]
     schema_naming: str = "direct"
-
+    yes: bool = True
 class SQLSourceConfig(BaseModel):
     type: Literal["sql"] = "sql"
     uri: str = Field(..., description="URI de conexión o ID del secreto en Secret Manager (formato: projects/{project_id}/secrets/{secret_id}/versions/{version})")

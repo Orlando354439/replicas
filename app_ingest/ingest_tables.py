@@ -34,8 +34,7 @@ class IngestTables:
             structure_result = await self.table_structure_manager.validate_and_create_structure(
                 bigquery_table=source_table,
                 sql_server_table=dest_table
-            )
-            
+            )    
             if not structure_result["success"]:
                 return structure_result
                 

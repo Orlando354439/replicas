@@ -6,16 +6,55 @@ from app_ingest.modelos import (
     DatasetReplicationConfig,
     DatasetReplicationRequest
 )
+import logging
+import json
+logger = logging.getLogger(__name__)
 from app_ingest.Datasets.ObtainTables import Autenticador_Credencial as Autenticador
 
 class IngestDataset:
-    async def process_dataset_replication(self, request: DatasetReplicationRequest) -> Dict[str, Any]:
+    CREDENTIALS_PATH = "/tmp/bigquery_credentials.json"
+    
+    def save_credentials_to_file(self, credentials_json: str) -> None:
+        """Guarda las credenciales en un archivo temporal"""
+        with open(self.CREDENTIALS_PATH, "w") as f:
+            f.write(credentials_json)
+        logger.info(f"Credenciales guardadas en {self.CREDENTIALS_PATH}")
+    
+    async def construct_bigquery_uri(self, source: BigQuerySourceConfig) -> str:
+        try:
+            # Obtener credenciales
+            credentials_path = source.credentials_path
+            
+            # Construir la URI de BigQuery usando el formato correcto
+            uri = f"bigquery://{source.ProjectId}/{source.Dataset}?credentials_path={credentials_path}&location={source.location}"
+            logger.info(f"URI construida: {uri}")
+            return uri
+        except Exception as e:
+            logger.error(f"Error al construir URI de BigQuery: {str(e)}")
+            raise Exception(f"Error al construir URI of BigQuery: {str(e)}")
+
+    async def construct_mssql_uri(self, dest: MSSQLDestinationConfig) -> str:
+        try:
+            credential = f'mssql://{dest.User}:{dest.Password}@{dest.Server}:{dest.Port}/{dest.Database}??driver=ODBC+Driver+18+for+SQL+Server&TrustServerCertificate=yes'
+            logger.info(f"URI construida: {credential}")
+            return credential
+        except Exception as e:
+            logger.error(f"Error al construir URI de MSSQL: {str(e)}")
+            raise Exception(f"Error al construir URI de MSSQL: {str(e)}")
+    
+    async def process_dataset_replication(
+        self, 
+        source_id: BigQuerySourceConfig,
+        destination_id: MSSQLDestinationConfig, 
+        schema_naming: str, 
+        yes: bool = True
+        ) -> Dict[str, Any]:
         """
         Procesa la replicación de un dataset completo de forma asíncrona.
         """
         try:
             # Obtener tablas del dataset de origen
-            tablas = await self.obtain_datasets_tables(request)
+            tablas = await self.obtain_datasets_tables(source_id)
             
             if not tablas:
                 return {
@@ -24,17 +63,13 @@ class IngestDataset:
                 }
             
             # Ejecutar la replicación para todas las tablas
-            source_config = request.dataset_replications[0].Source.dict()
-            dest_config = request.dataset_replications[0].Destination.dict()
-            
-            # Configurar parámetros adicionales
-            schema_naming = request.dataset_replications[0].schema_naming
-            yes = request.dataset_replications[0].yes
+            source_uri = await self.construct_bigquery_uri(source_id)
+            dest_uri = await self.construct_mssql_uri(destination_id)
             
             # Ejecutar replicación de todas las tablas
             tablas_results = await self.run_dataset_replication(
-                source_config, 
-                dest_config, 
+                source_uri, 
+                dest_uri, 
                 tablas, 
                 schema_naming,
                 yes
@@ -42,7 +77,7 @@ class IngestDataset:
             
             # Devolver resultados
             return {
-                "dataset_name": source_config.get("Dataset") or source_config.get("Database"),
+                "dataset_name": source_id.Dataset,
                 "status": "success",
                 "tables_replicated": len(tablas),
                 "tables_results": tablas_results
@@ -54,37 +89,31 @@ class IngestDataset:
                 "details": f"Error en la replicación del dataset: {str(e)}"
             }
 
-    async def obtain_datasets_tables(self, request: DatasetReplicationRequest) -> List[str]:
+    async def obtain_datasets_tables(self, source: BigQuerySourceConfig) -> List[str]:
         """
         Obtiene la lista de tablas en el dataset de origen especificado.
         """
         try:
-            # Verificar que exista al menos una configuración de dataset
-            if not request.dataset_replications or len(request.dataset_replications) == 0:
-                raise ValueError("No se ha proporcionado ninguna configuración de dataset en la solicitud")
-                
-            # Normalizar los datos según el tipo de origen
-            if request.dataset_replications[0].Source.type == "bigquery":
+            if source.type == "bigquery":
                 datos_normalizados = {
-                    'type': request.dataset_replications[0].Source.type,
-                    'ProjectId': request.dataset_replications[0].Source.ProjectId,
-                    'Dataset': request.dataset_replications[0].Source.Dataset,
-                    'credentials_path': request.dataset_replications[0].Source.credentials_path,
-                    'location': request.dataset_replications[0].Source.location
+                    'type': source.type,
+                    'ProjectId': source.ProjectId,
+                    'Dataset': source.Dataset,
+                    'credentials_path': source.credentials_path,
+                    'location': source.location
                 }
                 autenticador = Autenticador(datos_normalizados)
                 tablas = autenticador.BQ_Autenticador()
                 return tablas
-
             else:
-                raise ValueError(f"Origen '{request.dataset_replications[0].Source.type}' no soportado para obtener tablas")
+                raise ValueError(f"Origen '{source.type}' no soportado para obtener tablas")
         except Exception as e:
             raise e
 
     async def run_dataset_replication(
         self,
-        source_config: Dict[str, Any],
-        dest_config: Dict[str, Any],
+        source_uri: str,
+        dest_uri: str,
         tablas: List[str],
         schema_naming: str = "direct",
         yes: bool = True
@@ -95,13 +124,19 @@ class IngestDataset:
         results = []
         for tabla in tablas:
             try:
+                # Determinar si la tabla comienza con números para usar backticks en BigQuery
+                if tabla[0].isdigit():
+                    source_table_query = f"query:select * from `{tabla}`"
+                else:
+                    source_table_query = f"query:select * from {tabla}"
+                
                 # Construir el comando para cada tabla
                 cmd = [
                     "ingestr", "ingest",
-                    "--source-uri", self._build_source_uri(source_config),
-                    "--dest-uri", dest_config["uri"],
-                    "--dest-table", f"{dest_config['table']}.{tabla}",
-                    "--source-table", f"query:select * from {tabla}",
+                    "--source-uri", source_uri,
+                    "--dest-uri", dest_uri,
+                    "--dest-table", f"dbo.{tabla}",
+                    "--source-table", source_table_query,
                     "--schema-naming", schema_naming
                 ]
                 
@@ -137,13 +172,4 @@ class IngestDataset:
                     "details": str(e)
                 })
                 
-        return results
-
-    def _build_source_uri(self, source_config: Dict[str, Any]) -> str:
-        """
-        Construye la URI de origen según el tipo de configuración.
-        """
-        if source_config["type"] == "bigquery":
-            return f"bigquery://{source_config['ProjectId']}/{source_config['Dataset']}"
-        else:
-            return source_config["uri"] 
+        return results 
