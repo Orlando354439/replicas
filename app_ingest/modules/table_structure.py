@@ -2,12 +2,14 @@ import logging
 from typing import Dict, List, Any
 from sqlalchemy import text, inspect
 from .credentials import CredentialsManager
+from ..utils.sql_connector import SQLServerConnector
 
 logger = logging.getLogger(__name__)
 
 class TableStructureManager:
     def __init__(self):
         self.credentials_manager = CredentialsManager()
+        self.sql_connector = SQLServerConnector(use_secret=True)
 
     def get_bigquery_table_info(self, table_id: str) -> Dict[str, str]:
         """
@@ -101,7 +103,8 @@ class TableStructureManager:
 
     def get_table_structure_from_sql_server(self, table_name: str) -> List[Dict]:
         """
-        Obtiene la estructura de una tabla desde SQL Server usando SQLAlchemy.
+        Obtiene la estructura de una tabla desde SQL Server.
+        Siempre busca en datalake.MSWSch independientemente del esquema en table_name.
         
         Args:
             table_name: Nombre de la tabla en formato 'esquema.tabla'
@@ -113,14 +116,14 @@ class TableStructureManager:
             # Normalizar el nombre de la tabla
             table_name = self.normalize_table_name(table_name)
             
-            # Separar esquema y nombre de tabla
-            schema, table = table_name.split('.')
+            # Separar esquema y nombre de tabla, pero solo usamos el nombre de la tabla
+            _, table = table_name.split('.')
             
-            # Obtener conexión
-            conn = self.credentials_manager.get_sql_server_connection()
-            print('PASA')
+            # Siempre usar MSWSch para buscar la estructura
+            schema = 'MSWSch'
+            
             # Consulta para obtener la estructura de la tabla
-            query = text("""
+            query = """
                 SELECT 
                     c.name AS column_name,
                     t.name AS data_type,
@@ -132,36 +135,23 @@ class TableStructureManager:
                 INNER JOIN datalake.sys.types t ON c.user_type_id = t.user_type_id
                 INNER JOIN datalake.sys.tables tb ON c.object_id = tb.object_id
                 INNER JOIN datalake.sys.schemas s ON tb.schema_id = s.schema_id
-                WHERE s.name = :schema AND tb.name = :table
+                WHERE s.name = ? AND tb.name = ?
                 ORDER BY c.column_id
-            """)
+            """
             
-            # Ejecutar consulta
-            result = conn.execute(query, {"schema": schema, "table": table})
-            columns = []
+            # Ejecutar consulta usando el nuevo conector
+            results = self.sql_connector.execute_query(query, params=[schema, table])
             
-            for row in result:
-                column = {
-                    'name': row.column_name,
-                    'type': row.data_type,
-                    'max_length': row.max_length,
-                    'precision': row.precision,
-                    'scale': row.scale,
-                    'is_nullable': row.is_nullable
-                }
-                columns.append(column)
-                print(column)
+            if not results:
+                logger.warning(f"No se encontró la tabla {table} en el esquema {schema} de la base de datos datalake")
+                raise Exception(f"Tabla {table} no encontrada en el esquema {schema} de la base de datos datalake")
             
-            if not columns:
-                logger.warning(f"No se encontró la tabla {table_name} en la base de datos datalake")
-                raise Exception(f"Tabla {table_name} no encontrada en datalake")
-            
-            logger.info(f"Estructura obtenida para la tabla {table_name} en datalake")
-            return columns
+            logger.info(f"Estructura obtenida exitosamente para la tabla {schema}.{table} en datalake")
+            return results
             
         except Exception as e:
-            logger.error(f"Error al obtener estructura de tabla desde SQL Server: {str(e)}")
-            raise Exception(f"Error al obtener estructura de tabla desde SQL Server: {str(e)}")
+            logger.error(f"Error al obtener estructura de tabla desde SQL Server para {table_name}: {str(e)}")
+            raise Exception(f"Error al obtener estructura de tabla desde SQL Server para {table_name}: {str(e)}")
 
     def compare_table_structures(
         self,
@@ -259,14 +249,11 @@ class TableStructureManager:
     def adjust_table_structure(self, table_name: str, adjustment_sql: str) -> None:
         """Ejecuta el SQL para ajustar la estructura de la tabla."""
         try:
-            conn = self.credentials_manager.get_sql_server_connection()
-            
-            # Ejecutar cada sentencia SQL por separado
+            # Ejecutar cada sentencia SQL por separado usando el nuevo conector
             for sql in adjustment_sql.split(';'):
                 if sql.strip():
-                    conn.execute(text(sql))
+                    self.sql_connector.execute_non_query(sql)
             
-            conn.commit()
             logger.info(f"Estructura de la tabla {table_name} ajustada exitosamente")
             
         except Exception as e:
@@ -299,19 +286,30 @@ class TableStructureManager:
             raise Exception(f"Error al verificar tabla en BigQuery: {str(e)}")
 
     def create_table_in_sql_server(self, table_name: str, columns: List[Dict]) -> None:
-        """Crea una tabla en SQL Server con la estructura especificada."""
+        """
+        Crea una tabla en SQL Server con la estructura especificada.
+        Crea la tabla en el esquema especificado en table_name.
+        
+        Args:
+            table_name: Nombre completo de la tabla en formato 'esquema.tabla'
+            columns: Lista de columnas con sus propiedades
+        """
         try:
-            conn = self.credentials_manager.get_sql_server_connection()
+            # Normalizar el nombre de la tabla
+            table_name = self.normalize_table_name(table_name)
+            
+            # Separar esquema y nombre de tabla
+            schema, table = table_name.split('.')
             
             # Construir la definición de columnas
             column_definitions = []
             for col in columns:
-                col_def = f"[{col['name']}] {col['type']}"
+                col_def = f"[{col['column_name']}] {col['data_type']}"
                 
                 # Agregar longitud/precisión/scale según el tipo de dato
-                if col['type'] in ('varchar', 'nvarchar', 'char', 'nchar'):
+                if col['data_type'] in ('varchar', 'nvarchar', 'char', 'nchar'):
                     col_def += f"({col['max_length']})"
-                elif col['type'] in ('decimal', 'numeric'):
+                elif col['data_type'] in ('decimal', 'numeric'):
                     col_def += f"({col['precision']}, {col['scale']})"
                 
                 # Agregar NULL/NOT NULL
@@ -320,16 +318,17 @@ class TableStructureManager:
                 column_definitions.append(col_def)
             
             # Construir y ejecutar el CREATE TABLE
-            create_table_sql = text(f"""
-            IF NOT EXISTS (SELECT * FROM sys.tables WHERE name = '{table_name}')
-            CREATE TABLE {table_name} (
+            create_table_sql = f"""
+            IF NOT EXISTS (SELECT * FROM datalake.sys.tables t 
+                         INNER JOIN datalake.sys.schemas s ON t.schema_id = s.schema_id 
+                         WHERE s.name = '{schema}' AND t.name = '{table}')
+            CREATE TABLE [{schema}].[{table}] (
                 {', '.join(column_definitions)}
             )
-            """)
+            """
             
-            conn.execute(create_table_sql)
-            conn.commit()
-            logger.info(f"Tabla {table_name} creada exitosamente en SQL Server")
+            self.sql_connector.execute_non_query(create_table_sql)
+            logger.info(f"Tabla {schema}.{table} creada exitosamente en SQL Server")
             
         except Exception as e:
             logger.error(f"Error al crear tabla en SQL Server: {str(e)}")
