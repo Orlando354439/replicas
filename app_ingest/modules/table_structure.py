@@ -104,7 +104,7 @@ class TableStructureManager:
     def get_table_structure_from_sql_server(self, table_name: str) -> List[Dict]:
         """
         Obtiene la estructura de una tabla desde SQL Server.
-        Siempre busca en datalake.MSWSch independientemente del esquema en table_name.
+        Siempre busca en DLSAPsbx.MSWSch independientemente del esquema en table_name.
         
         Args:
             table_name: Nombre de la tabla en formato 'esquema.tabla'
@@ -131,10 +131,10 @@ class TableStructureManager:
                     c.precision,
                     c.scale,
                     c.is_nullable
-                FROM datalake.sys.columns c
-                INNER JOIN datalake.sys.types t ON c.user_type_id = t.user_type_id
-                INNER JOIN datalake.sys.tables tb ON c.object_id = tb.object_id
-                INNER JOIN datalake.sys.schemas s ON tb.schema_id = s.schema_id
+                FROM DLSAPsbx.sys.columns c
+                INNER JOIN DLSAPsbx.sys.types t ON c.user_type_id = t.user_type_id
+                INNER JOIN DLSAPsbx.sys.tables tb ON c.object_id = tb.object_id
+                INNER JOIN DLSAPsbx.sys.schemas s ON tb.schema_id = s.schema_id
                 WHERE s.name = ? AND tb.name = ?
                 ORDER BY c.column_id
             """
@@ -143,10 +143,10 @@ class TableStructureManager:
             results = self.sql_connector.execute_query(query, params=[schema, table])
             
             if not results:
-                logger.warning(f"No se encontró la tabla {table} en el esquema {schema} de la base de datos datalake")
-                raise Exception(f"Tabla {table} no encontrada en el esquema {schema} de la base de datos datalake")
+                logger.warning(f"No se encontró la tabla {table} en el esquema {schema} de la base de datos DLSAPsbx")
+                raise Exception(f"Tabla {table} no encontrada en el esquema {schema} de la base de datos DLSAPsbx")
             
-            logger.info(f"Estructura obtenida exitosamente para la tabla {schema}.{table} en datalake")
+            logger.info(f"Estructura obtenida exitosamente para la tabla {schema}.{table} en DLSAPsbx")
             return results
             
         except Exception as e:
@@ -211,7 +211,7 @@ class TableStructureManager:
         comparison_result: Dict[str, Any]
     ) -> str:
         """
-        Genera el SQL necesario para ajustar la estructura de la tabla.
+        Genera el SQL necesario para ajustar la estructura de la vista.
         
         Args:
             table_name: Nombre de la tabla a ajustar
@@ -223,23 +223,8 @@ class TableStructureManager:
         try:
             sql_statements = []
             
-            # Agregar columnas faltantes
-            for col in comparison_result['missing_columns']:
-                sql_statements.append(f"ALTER TABLE {table_name} ADD [{col['name']}] {col['type']}")
-            
-            # Ajustar tipos de datos
-            for mismatch in comparison_result['type_mismatches']:
-                sql_statements.append(
-                    f"ALTER TABLE {table_name} ALTER COLUMN [{mismatch['column']}] {mismatch['target_type']}"
-                )
-            
-            # Si hay desorden en las columnas, necesitamos recrear la tabla
-            if comparison_result['order_mismatch']:
-                # Crear tabla temporal con el orden correcto
-                temp_table = f"{table_name}_temp"
-                sql_statements.append(f"SELECT * INTO {temp_table} FROM {table_name}")
-                sql_statements.append(f"DROP TABLE {table_name}")
-                sql_statements.append(f"EXEC sp_rename '{temp_table}', '{table_name}'")
+            # No se realizan operaciones ALTER TABLE en la tabla original
+            # Los ajustes se realizan en la vista
             
             return ";\n".join(sql_statements)
         except Exception as e:
@@ -319,8 +304,8 @@ class TableStructureManager:
             
             # Construir y ejecutar el CREATE TABLE
             create_table_sql = f"""
-            IF NOT EXISTS (SELECT * FROM datalake.sys.tables t 
-                         INNER JOIN datalake.sys.schemas s ON t.schema_id = s.schema_id 
+            IF NOT EXISTS (SELECT * FROM DLSAPsbx.sys.tables t 
+                         INNER JOIN DLSAPsbx.sys.schemas s ON t.schema_id = s.schema_id 
                          WHERE s.name = '{schema}' AND t.name = '{table}')
             CREATE TABLE [{schema}].[{table}] (
                 {', '.join(column_definitions)}
@@ -341,6 +326,7 @@ class TableStructureManager:
     ) -> Dict[str, Any]:
         """
         Valida si la tabla de BigQuery está vacía y crea la estructura en SQL Server si es necesario.
+        Este método se usa para el escenario de CREATE TABLE, donde no se necesita MERGE.
         
         Args:
             bigquery_table: Nombre completo de la tabla en BigQuery
@@ -391,7 +377,11 @@ class TableStructureManager:
         sql_server_table: str
     ) -> Dict[str, Any]:
         """
-        Valida y ajusta la estructura de la tabla en SQL Server para que coincida con BigQuery.
+        Valida y ajusta la estructura de la tabla en SQL Server siguiendo el flujo:
+        1. Obtiene la estructura de la tabla destino
+        2. Crea una vista con el casting correcto de tipos y columnas faltantes
+        3. Crea el stored procedure de MERGE
+        4. Ejecuta el MERGE para sincronizar los datos
         
         Args:
             bigquery_table: Nombre completo de la tabla en BigQuery
@@ -402,37 +392,54 @@ class TableStructureManager:
         """
         try:
             # Normalizar nombres de tablas
-            bigquery_table = self.normalize_table_name(bigquery_table)
             sql_server_table = self.normalize_table_name(sql_server_table)
             
-            # Obtener estructuras de ambas tablas
-            bigquery_columns = self.get_table_structure_from_bigquery(bigquery_table)
+            # 1. Obtener estructura desde SQL Server (tabla destino)
             sql_server_columns = self.get_table_structure_from_sql_server(sql_server_table)
             
-            # Comparar estructuras
-            comparison_result = self.compare_table_structures(bigquery_columns, sql_server_columns)
-            
-            if comparison_result['needs_adjustment']:
-                logger.info(f"Se requieren ajustes en la estructura de la tabla {sql_server_table}")
-                
-                # Generar y ejecutar SQL de ajuste
-                adjustment_sql = self.generate_adjustment_sql(sql_server_table, comparison_result)
-                self.adjust_table_structure(sql_server_table, adjustment_sql)
-                
+            if not sql_server_columns:
                 return {
-                    "success": True,
-                    "message": f"✅ Estructura de la tabla {sql_server_table} ajustada exitosamente",
-                    "details": {
-                        "adjustments_made": comparison_result,
-                        "sql_executed": adjustment_sql
-                    }
-                }
-            else:
-                return {
-                    "success": True,
-                    "message": f"ℹ️ La estructura de la tabla {sql_server_table} ya coincide con BigQuery",
+                    "success": False,
+                    "message": f"❌ Error: No se pudo obtener la estructura de la tabla {sql_server_table} en SQL Server",
                     "details": None
                 }
+            
+            # 2. Crear vista con casting de tipos y columnas faltantes
+            target_table = sql_server_table.split('.')[-1]  # Obtener solo el nombre de la tabla sin esquema
+            view_sql = self.create_view_with_casting(sql_server_table, target_table)
+            
+            # Ejecutar la creación de la vista
+            self.sql_connector.execute_non_query(view_sql)
+            logger.info(f"Vista creada exitosamente para la tabla {target_table}")
+            
+            # 3. Crear stored procedure de MERGE
+            source_schema = sql_server_table.split('.')[0]
+            sp_name = f"sp_Merge_{target_table}"
+            self.create_merge_procedure(sql_server_table, target_table)
+            logger.info(f"Stored procedure de MERGE creado exitosamente para la tabla {target_table}")
+            
+            # 4. Ejecutar el MERGE
+            merge_sql = f"EXEC [{source_schema}].[{sp_name}]"
+            self.sql_connector.execute_non_query(merge_sql)
+            logger.info(f"MERGE ejecutado exitosamente para la tabla {target_table}")
+            
+            return {
+                "success": True,
+                "message": f"✅ Proceso completado: Vista creada, MERGE generado y ejecutado",
+                "details": {
+                    "source_table": sql_server_table,
+                    "target_table": f"DLSAPsbx.MSWSch.{target_table}",
+                    "columns": len(sql_server_columns),
+                    "view_sql": view_sql,
+                    "merge_sql": merge_sql,
+                    "steps_completed": [
+                        "Estructura obtenida de SQL Server",
+                        "Vista creada con casting de tipos",
+                        "Stored procedure de MERGE generado",
+                        "MERGE ejecutado exitosamente"
+                    ]
+                }
+            }
                 
         except Exception as e:
             logger.error(f"Error en validación y ajuste de estructura: {str(e)}", exc_info=True)
@@ -440,4 +447,163 @@ class TableStructureManager:
                 "success": False,
                 "message": f"❌ Error: {str(e)}",
                 "details": None
-            } 
+            }
+
+    def generate_merge_procedure(self, source_table: str, target_table: str) -> str:
+        """
+        Genera un stored procedure para hacer MERGE desde una tabla origen hacia DLSAPsbx.MSWSch.
+        
+        Args:
+            source_table: Nombre de la tabla origen en formato 'esquema.tabla'
+            target_table: Nombre de la tabla destino (sin esquema, se usará MSWSch)
+            
+        Returns:
+            str: SQL para crear el stored procedure
+        """
+        try:
+            # Normalizar nombres de tablas
+            source_table = self.normalize_table_name(source_table)
+            source_schema, source_table_name = source_table.split('.')
+            
+            # Obtener la estructura de la tabla para construir las columnas
+            columns = self.get_table_structure_from_sql_server(f"MSWSch.{target_table}")
+            
+            # Construir la lista de columnas para el MERGE
+            column_list = [f"[{col['column_name']}]" for col in columns]
+            column_list_str = ", ".join(column_list)
+            
+            # Construir la lista de columnas para el UPDATE
+            update_columns = [f"target.[{col['column_name']}] = source.[{col['column_name']}]" 
+                            for col in columns]
+            update_columns_str = ", ".join(update_columns)
+            
+            # Construir la lista de columnas para el INSERT
+            insert_columns = [f"[{col['column_name']}]" for col in columns]
+            insert_columns_str = ", ".join(insert_columns)
+            
+            # Construir la lista de valores para el INSERT
+            insert_values = [f"source.[{col['column_name']}]" for col in columns]
+            insert_values_str = ", ".join(insert_values)
+            
+            # Construir el stored procedure
+            sp_name = f"sp_Merge_{target_table}"
+            sp_sql = f"""
+            CREATE OR ALTER PROCEDURE [{source_schema}].[{sp_name}]
+            AS
+            BEGIN
+                SET NOCOUNT ON;
+                
+                MERGE DLSAPsbx.[MSWSch].[{target_table}] AS target
+                USING [{source_schema}].[{source_table_name}] AS source
+                ON target.[{columns[0]['column_name']}] = source.[{columns[0]['column_name']}]
+                WHEN MATCHED THEN
+                    UPDATE SET
+                        {update_columns_str}
+                WHEN NOT MATCHED BY TARGET THEN
+                    INSERT ({insert_columns_str})
+                    VALUES ({insert_values_str})
+                WHEN NOT MATCHED BY SOURCE THEN
+                    DELETE;
+            END
+            """
+            
+            logger.info(f"Stored procedure {sp_name} generado exitosamente")
+            return sp_sql
+            
+        except Exception as e:
+            logger.error(f"Error al generar stored procedure de MERGE: {str(e)}")
+            raise Exception(f"Error al generar stored procedure de MERGE: {str(e)}")
+
+    def create_merge_procedure(self, source_table: str, target_table: str) -> None:
+        """
+        Crea el stored procedure para hacer MERGE desde una tabla origen hacia DLSAPsbx.MSWSch.
+        
+        Args:
+            source_table: Nombre de la tabla origen en formato 'esquema.tabla'
+            target_table: Nombre de la tabla destino (sin esquema, se usará MSWSch)
+        """
+        try:
+            # Generar el SQL del stored procedure
+            sp_sql = self.generate_merge_procedure(source_table, target_table)
+            
+            # Ejecutar la creación del stored procedure
+            self.sql_connector.execute_non_query(sp_sql)
+            
+            logger.info(f"Stored procedure creado exitosamente para MERGE de {source_table} a DLSAPsbx.MSWSch.{target_table}")
+            
+        except Exception as e:
+            logger.error(f"Error al crear stored procedure de MERGE: {str(e)}")
+            raise Exception(f"Error al crear stored procedure de MERGE: {str(e)}")
+
+    def create_view_with_casting(self, source_table: str, target_table: str) -> str:
+        """
+        Crea una vista que hace casting de tipos de datos y agrega columnas faltantes.
+        
+        Args:
+            source_table: Nombre de la tabla origen en formato 'esquema.tabla'
+            target_table: Nombre de la tabla destino (sin esquema, se usará MSWSch)
+            
+        Returns:
+            str: SQL para crear la vista
+        """
+        try:
+            # Normalizar nombres de tablas
+            source_table = self.normalize_table_name(source_table)
+            source_schema, source_table_name = source_table.split('.')
+            
+            # Obtener la estructura de la tabla destino para saber los tipos correctos
+            target_columns = self.get_table_structure_from_sql_server(f"MSWSch.{target_table}")
+            
+            # Construir la lista de columnas con casting
+            column_castings = []
+            for col in target_columns:
+                col_name = col['column_name']
+                col_type = col['data_type']
+                
+                # Determinar el casting apropiado según el tipo de dato
+                if col_type in ('varchar', 'nvarchar', 'char', 'nchar'):
+                    # Para strings, usar COALESCE para manejar NULLs y convertir a string
+                    cast_expr = f"CAST(COALESCE(CAST(source.[{col_name}] AS VARCHAR(MAX)), '') AS {col_type}({col['max_length']})) AS [{col_name}]"
+                elif col_type in ('decimal', 'numeric'):
+                    # Para decimales, usar COALESCE para manejar NULLs y convertir a 0
+                    cast_expr = f"CAST(COALESCE(CAST(source.[{col_name}] AS DECIMAL(38,9)), 0) AS {col_type}({col['precision']}, {col['scale']})) AS [{col_name}]"
+                elif col_type == 'datetime2':
+                    # Para fechas, usar COALESCE para manejar NULLs y convertir a GETDATE()
+                    cast_expr = f"CAST(COALESCE(CAST(source.[{col_name}] AS DATETIME2), GETDATE()) AS {col_type}) AS [{col_name}]"
+                elif col_type == 'bit':
+                    # Para booleanos, usar COALESCE para manejar NULLs y convertir a 0
+                    cast_expr = f"CAST(COALESCE(CAST(source.[{col_name}] AS BIT), 0) AS {col_type}) AS [{col_name}]"
+                elif col_type == 'int':
+                    # Para enteros, usar COALESCE para manejar NULLs y convertir a 0
+                    cast_expr = f"CAST(COALESCE(CAST(source.[{col_name}] AS INT), 0) AS {col_type}) AS [{col_name}]"
+                elif col_type == 'bigint':
+                    # Para enteros grandes, usar COALESCE para manejar NULLs y convertir a 0
+                    cast_expr = f"CAST(COALESCE(CAST(source.[{col_name}] AS BIGINT), 0) AS {col_type}) AS [{col_name}]"
+                elif col_type == 'float':
+                    # Para flotantes, usar COALESCE para manejar NULLs y convertir a 0.0
+                    cast_expr = f"CAST(COALESCE(CAST(source.[{col_name}] AS FLOAT), 0.0) AS {col_type}) AS [{col_name}]"
+                elif col_type == 'money':
+                    # Para dinero, usar COALESCE para manejar NULLs y convertir a 0
+                    cast_expr = f"CAST(COALESCE(CAST(source.[{col_name}] AS MONEY), 0) AS {col_type}) AS [{col_name}]"
+                else:
+                    # Para otros tipos, intentar un cast directo con NULL como fallback
+                    cast_expr = f"CAST(COALESCE(source.[{col_name}], NULL) AS {col_type}) AS [{col_name}]"
+                
+                column_castings.append(cast_expr)
+            
+            # Construir la vista
+            view_name = f"v_{target_table}"
+            view_sql = f"""
+            CREATE OR ALTER VIEW [{source_schema}].[{view_name}]
+            AS
+            SELECT
+                {', '.join(column_castings)}
+            FROM [{source_schema}].[{source_table_name}] AS source
+            """
+            
+            logger.info(f"Vista {view_name} generada exitosamente con {len(column_castings)} columnas")
+            return view_sql
+            
+        except Exception as e:
+            logger.error(f"Error al generar vista con casting: {str(e)}")
+            raise Exception(f"Error al generar vista con casting: {str(e)}") 

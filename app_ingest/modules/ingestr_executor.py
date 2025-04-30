@@ -58,7 +58,9 @@ class IngestrExecutor:
             # Obtener las columnas de la tabla
             client = self.credentials_manager.get_bigquery_client()
             table = client.get_table(source_table)
-            columns = [field.name for field in table.schema]
+            # Filtrar columnas que no comienzan con '_'
+            columns = [field.name for field in table.schema if not field.name.startswith('_')]
+            #for field in schema if not field.name.startswith('_')
             columns_str = ", ".join(columns)
 
             # Construir el comando base
@@ -67,11 +69,12 @@ class IngestrExecutor:
                 "--yes",
                 "--source-uri", source_uri,
                 "--dest-uri", dest_uri,
+                "--incremental-strategy", "replace"
             ]
             
             # Agregar la tabla de origen como query con columnas específicas
             if source_table:
-                cmd.extend(["--source-table", f"query:select * from `{source_table}`"])
+                cmd.extend(["--source-table", source_table])
             
             # Agregar la tabla de destino
             if dest_table:
