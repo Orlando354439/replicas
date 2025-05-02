@@ -9,6 +9,7 @@ from app_ingest.ingest_replicate import ReplicateService
 from app_ingest.ingest_dataset import IngestDataset
 from app_ingest.ingest_tables import IngestTables
 import pandas as pd
+import csv
 from app_ingest.modelos import (
     BigQuerySourceConfig,
     MSSQLDestinationConfig,
@@ -31,9 +32,6 @@ logging.basicConfig(
 )
 logger = logging.getLogger(__name__)
 
-# Mostrar información sobre la configuración CSV (configurada en docker-compose.yml)
-csv_dir = os.environ.get('CSV_DIR', 'No configurado - usando valor por defecto')
-logger.info(f"Variable de entorno CSV_DIR: {csv_dir}")
 
 app = FastAPI(title="Ingest API", description="API para ingest de datos")
 
@@ -115,6 +113,7 @@ async def replicate_tables(request: ReplicationRequest):
             dest_table=request.destination_table,
             schema_naming=request.schema_naming
         )
+
         logger.info(f"Replicación de tablas completada exitosamente: {result}")
         return result
     except Exception as e:
@@ -157,6 +156,45 @@ async def replicate_sql(request: ReplicationRequest):
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=str(e)
         )
+
+@app.post("/csv/replicate")
+async def replicate_csv(request: CSVSourceConfig):
+    """
+    Endpoint para replicar tablas CSV a SQL
+    """
+    logger.info(f"Iniciando replicación CSV: {request}")
+
+    try:
+
+
+        csvfile = os.path.join("/opt/csvfile", request.path)
+        if not os.path.exists(csvfile):
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=f"Archivo CSV no encontrado: {csvfile}"
+        )
+        logger.info(f"Archivo CSV encontrado: {csvfile}")
+        
+        datacsv = pd.read_csv(csvfile)
+        for idx, row in datacsv.iterrows():
+            
+            logger.info(f"Archivo CSV leído exitosamente: {row}")
+            ingest_tables = IngestTables()
+
+            result = await ingest_tables.replicate(
+                source_table=row['source_table'],
+                dest_table=row['dest_table'],
+                schema_naming=row['schema_naming']
+            )
+
+        return result
+    except Exception as e:
+        logger.error(f"Error al procesar el archivo CSV: {str(e)}", exc_info=True)
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Error al procesar el archivo CSV: {str(e)}"
+        )
+    
 
 if __name__ == "__main__":
     logger.info("Iniciando servidor FastAPI...")

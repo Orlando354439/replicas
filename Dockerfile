@@ -36,10 +36,10 @@ RUN pip install --no-cache-dir -r requirements.txt
 COPY . .
 
 # Establece la variable de entorno para el puerto
-ENV PORT=8080
+ENV PORT=8001
 
 # Expone el puerto de la aplicación
 EXPOSE ${PORT}
 
 # Comando para iniciar la aplicación
-CMD ["uvicorn", "app_ingest.main:app", "--host", "0.0.0.0", "--port", "8080"]
+CMD ["uvicorn", "app_ingest.main:app", "--host", "0.0.0.0", "--port", "8001"]
