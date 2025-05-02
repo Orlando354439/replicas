@@ -538,6 +538,7 @@ class TableStructureManager:
     def create_view_with_casting(self, source_table: str, target_table: str) -> str:
         """
         Crea una vista que hace casting de tipos de datos y agrega columnas faltantes.
+        Los tipos de datos deben coincidir exactamente con la tabla destino.
         
         Args:
             source_table: Nombre de la tabla origen en formato 'esquema.tabla'
@@ -560,36 +561,45 @@ class TableStructureManager:
                 col_name = col['column_name']
                 col_type = col['data_type']
                 
-                # Determinar el casting apropiado según el tipo de dato
-                if col_type in ('varchar', 'nvarchar', 'char', 'nchar'):
-                    # Para strings, usar COALESCE para manejar NULLs y convertir a string
-                    cast_expr = f"CAST(COALESCE(CAST(source.[{col_name}] AS VARCHAR(MAX)), '') AS {col_type}({col['max_length']})) AS [{col_name}]"
-                elif col_type in ('decimal', 'numeric'):
-                    # Para decimales, usar COALESCE para manejar NULLs y convertir a 0
-                    cast_expr = f"CAST(COALESCE(CAST(source.[{col_name}] AS DECIMAL(38,9)), 0) AS {col_type}({col['precision']}, {col['scale']})) AS [{col_name}]"
-                elif col_type == 'datetime2':
-                    # Para fechas, usar COALESCE para manejar NULLs y convertir a GETDATE()
-                    cast_expr = f"CAST(COALESCE(CAST(source.[{col_name}] AS DATETIME2), GETDATE()) AS {col_type}) AS [{col_name}]"
-                elif col_type == 'bit':
-                    # Para booleanos, usar COALESCE para manejar NULLs y convertir a 0
-                    cast_expr = f"CAST(COALESCE(CAST(source.[{col_name}] AS BIT), 0) AS {col_type}) AS [{col_name}]"
-                elif col_type == 'int':
-                    # Para enteros, usar COALESCE para manejar NULLs y convertir a 0
-                    cast_expr = f"CAST(COALESCE(CAST(source.[{col_name}] AS INT), 0) AS {col_type}) AS [{col_name}]"
-                elif col_type == 'bigint':
-                    # Para enteros grandes, usar COALESCE para manejar NULLs y convertir a 0
-                    cast_expr = f"CAST(COALESCE(CAST(source.[{col_name}] AS BIGINT), 0) AS {col_type}) AS [{col_name}]"
-                elif col_type == 'float':
-                    # Para flotantes, usar COALESCE para manejar NULLs y convertir a 0.0
-                    cast_expr = f"CAST(COALESCE(CAST(source.[{col_name}] AS FLOAT), 0.0) AS {col_type}) AS [{col_name}]"
-                elif col_type == 'money':
-                    # Para dinero, usar COALESCE para manejar NULLs y convertir a 0
-                    cast_expr = f"CAST(COALESCE(CAST(source.[{col_name}] AS MONEY), 0) AS {col_type}) AS [{col_name}]"
-                else:
-                    # Para otros tipos, intentar un cast directo con NULL como fallback
-                    cast_expr = f"CAST(COALESCE(source.[{col_name}], NULL) AS {col_type}) AS [{col_name}]"
-                
-                column_castings.append(cast_expr)
+                try:
+                    # Determinar el casting apropiado según el tipo de dato
+                    if col_type in ('varchar', 'nvarchar', 'char', 'nchar'):
+                        # Para strings, usar COALESCE para manejar NULLs y convertir a string
+                        cast_expr = f"CAST(COALESCE(CAST(source.[{col_name}] AS VARCHAR(MAX)), '') AS {col_type}({col['max_length']})) AS [{col_name}]"
+                    elif col_type in ('decimal', 'numeric'):
+                        # Para decimales, usar TRY_CAST para manejar errores de conversión
+                        cast_expr = f"CAST(COALESCE(TRY_CAST(source.[{col_name}] AS {col_type}({col['precision']}, {col['scale']})), 0) AS {col_type}({col['precision']}, {col['scale']})) AS [{col_name}]"
+                    elif col_type == 'datetime2':
+                        # Para fechas, usar TRY_CAST para manejar errores de conversión
+                        cast_expr = f"CAST(COALESCE(TRY_CAST(source.[{col_name}] AS {col_type}), GETDATE()) AS {col_type}) AS [{col_name}]"
+                    elif col_type == 'bit':
+                        # Para booleanos, usar TRY_CAST para manejar errores de conversión
+                        cast_expr = f"CAST(COALESCE(TRY_CAST(source.[{col_name}] AS {col_type}), 0) AS {col_type}) AS [{col_name}]"
+                    elif col_type == 'int':
+                        # Para enteros, usar TRY_CAST con el tipo exacto
+                        cast_expr = f"CAST(COALESCE(TRY_CAST(source.[{col_name}] AS {col_type}), 0) AS {col_type}) AS [{col_name}]"
+                    elif col_type == 'bigint':
+                        # Para enteros grandes, usar TRY_CAST con el tipo exacto
+                        cast_expr = f"CAST(COALESCE(TRY_CAST(source.[{col_name}] AS {col_type}), 0) AS {col_type}) AS [{col_name}]"
+                    elif col_type == 'float':
+                        # Para flotantes, usar TRY_CAST con el tipo exacto
+                        cast_expr = f"CAST(COALESCE(TRY_CAST(source.[{col_name}] AS {col_type}), 0.0) AS {col_type}) AS [{col_name}]"
+                    elif col_type == 'money':
+                        # Para dinero, usar TRY_CAST con el tipo exacto
+                        cast_expr = f"CAST(COALESCE(TRY_CAST(source.[{col_name}] AS {col_type}), 0) AS {col_type}) AS [{col_name}]"
+                    else:
+                        # Para otros tipos, intentar un cast directo con NULL como fallback
+                        cast_expr = f"CAST(COALESCE(source.[{col_name}], NULL) AS {col_type}) AS [{col_name}]"
+                    
+                    column_castings.append(cast_expr)
+                    logger.info(f"Columna {col_name} configurada con tipo {col_type}")
+                    
+                except Exception as col_error:
+                    logger.error(f"Error al configurar columna {col_name} con tipo {col_type}: {str(col_error)}")
+                    # Agregar la columna con un cast más seguro
+                    safe_cast = f"CAST(COALESCE(source.[{col_name}], NULL) AS {col_type}) AS [{col_name}]"
+                    column_castings.append(safe_cast)
+                    logger.warning(f"Usando cast seguro para columna {col_name}: {safe_cast}")
             
             # Construir la vista
             view_name = f"v_{target_table}"
