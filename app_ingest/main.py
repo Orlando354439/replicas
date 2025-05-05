@@ -102,15 +102,60 @@ O podemos darle la opción de replicar un 'dataset' completo, pero este dataset 
 @app.post("/tables/replicate")
 async def replicate_tables(request: ReplicationRequest):
     """
-    Endpoint para replicar tablas individuales
+    Endpoint para replicación de tablas individuales de BigQuery a SQL Server.
+    
+    Este endpoint permite replicar una tabla específica desde BigQuery a SQL Server, con las siguientes características:
+    - Especificación completa del origen (proyecto, dataset y tabla en BigQuery)
+    - Especificación del destino (servidor, base de datos y tabla en SQL Server)
+    - Opción de usar una tabla de referencia para la estructura
+    - Control sobre la estrategia de nombrado del esquema
+    
+    Args:
+        request (ReplicationRequest): Objeto que contiene:
+            - source_project: Proyecto de BigQuery origen
+            - source_dataset: Dataset de BigQuery origen
+            - source_table: Nombre de la tabla origen
+            - dest_server: Nombre del servidor SQL Server destino
+            - dest_database: Nombre de la base de datos SQL Server destino
+            - dest_table: Nombre de la tabla destino (incluyendo esquema)
+            - reference_table: (Opcional) Tabla de referencia en SQL Server
+            - schema_naming: Estrategia de nombrado (por defecto "direct")
+    
+    Returns:
+        dict: Resultado de la operación con:
+            - success: bool indicando si la operación fue exitosa
+            - message: Mensaje descriptivo del resultado
+            - details: Detalles adicionales de la operación
+    
+    Raises:
+        HTTPException: Si ocurre algún error durante la replicación
+    
+    Example:
+        ```json
+        {
+            "source_project": "mi-proyecto-bq",
+            "source_dataset": "mi_dataset",
+            "source_table": "mi_tabla",
+            "dest_server": "mi-servidor-sql",
+            "dest_database": "mi-base-datos",
+            "dest_table": "dbo.mi_tabla_destino",
+            "reference_table": "dbo.tabla_referencia",
+            "schema_naming": "direct"
+        }
+        ```
     """
     logger.info(f"Iniciando replicación de tablas: {request}")
     try:
         ingest_tables = IngestTables()
-        logger.info(f"Replicando tabla {request.source_table} a {request.destination_table}")
+        logger.info(f"Replicando tabla {request.source_project}.{request.source_dataset}.{request.source_table} a {request.dest_database}.{request.dest_table}")
         result = await ingest_tables.replicate(
+            source_project=request.source_project,
+            source_dataset=request.source_dataset,
             source_table=request.source_table,
-            dest_table=request.destination_table,
+            dest_server=request.dest_server,
+            dest_database=request.dest_database,
+            dest_table=request.dest_table,
+            reference_table=request.reference_table,
             schema_naming=request.schema_naming
         )
 

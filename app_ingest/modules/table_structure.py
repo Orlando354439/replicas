@@ -337,7 +337,8 @@ class TableStructureManager:
     async def validate_and_create_structure(
         self,
         bigquery_table: str,
-        sql_server_table: str
+        sql_server_table: str,
+        sql_server: str
     ) -> Dict[str, Any]:
         """
         Valida si la tabla de BigQuery está vacía y crea la estructura en SQL Server si es necesario.
@@ -345,6 +346,7 @@ class TableStructureManager:
         Args:
             bigquery_table: Nombre completo de la tabla en BigQuery
             sql_server_table: Nombre de la tabla en SQL Server
+            sql_server: Nombre del servidor SQL Server
             
         Returns:
             Dict con el resultado de la operación
@@ -388,7 +390,8 @@ class TableStructureManager:
     async def validate_and_adjust_structure(
         self,
         bigquery_table: str,
-        sql_server_table: str
+        sql_server_table: str,
+        sql_server: str
     ) -> Dict[str, Any]:
         """
         Valida y ajusta la estructura de la tabla en SQL Server para que coincida con BigQuery.
@@ -396,6 +399,7 @@ class TableStructureManager:
         Args:
             bigquery_table: Nombre completo de la tabla en BigQuery
             sql_server_table: Nombre de la tabla en SQL Server
+            sql_server: Nombre del servidor SQL Server
             
         Returns:
             Dict con el resultado de la operación

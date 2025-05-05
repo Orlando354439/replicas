@@ -7,17 +7,22 @@ from .credentials import CredentialsManager
 logger = logging.getLogger(__name__)
 
 class DataValidation:
-    def __init__(self):
+    def __init__(self, project_id: str = "datawarehouse-414323"):
         self.credentials_manager = CredentialsManager()
-        self.bq_client = self.credentials_manager.get_bigquery_client()
+        self.project_id = project_id
+        self.bq_client = self.credentials_manager.get_bigquery_client(self.project_id)
         
-    def get_sql_server_connection(self):
+    def get_sql_server_connection(self, server: str):
         """
         Obtiene una conexión a SQL Server usando SQLAlchemy.
+        
+        Args:
+            server: Nombre del servidor SQL Server
         """
         try:
             # Obtener la URI de conexión desde las credenciales
-            mssql_uri = self.credentials_manager.get_secret(self.credentials_manager.MSSQL_SECRET_ID)
+            mssql_secret_id = self.credentials_manager.get_secret_id(server)
+            mssql_uri = self.credentials_manager.get_secret(mssql_secret_id)
             
             # Crear el engine de SQLAlchemy
             engine = create_engine(mssql_uri)

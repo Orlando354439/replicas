@@ -13,11 +13,22 @@ logger = logging.getLogger(__name__)
 class CredentialsManager:
     def __init__(self):
         self.secret_client = secretmanager.SecretManagerServiceClient()
-        self.BIGQUERY_SECRET_ID = "projects/915975548656/secrets/datawarehouse/versions/latest"
-        self.MSSQL_SECRET_ID = "projects/915975548656/secrets/DEAOFINET15/versions/latest"
+        self.SECRET_BASE = "projects/915975548656/secrets/{name}/versions/latest"
         self.temp_dir = tempfile.mkdtemp()
         self.CREDENTIALS_PATH = os.path.join(self.temp_dir, "dfor-prj-dev-ae187863db16.json")
         self._engine = None
+
+    def get_secret_id(self, name: str) -> str:
+        """
+        Construye el ID del secreto basado en el nombre.
+        
+        Args:
+            name: Nombre del secreto (proyecto de GCP o servidor SQL)
+            
+        Returns:    
+            str: ID completo del secreto
+        """
+        return self.SECRET_BASE.format(name=name)
 
     def get_secret(self, secret_id: str) -> str:
         """Obtiene un secreto de Secret Manager."""
@@ -38,46 +49,44 @@ class CredentialsManager:
             logger.error(f"Error al guardar credenciales: {str(e)}")
             raise Exception(f"Error al guardar credenciales: {str(e)}")
 
-    def get_bigquery_client(self) -> bigquery.Client:
-        """Obtiene un cliente de BigQuery."""
+    def get_bigquery_client(self, project_id: str) -> bigquery.Client:
+        """
+        Obtiene un cliente de BigQuery.
+        
+        Args:
+            project_id: ID del proyecto de GCP
+        """
         try:
-            bigquery_credentials = self.get_secret(self.BIGQUERY_SECRET_ID)
+            bigquery_secret_id = self.get_secret_id(project_id)
+            bigquery_credentials = self.get_secret(bigquery_secret_id)
             self.save_credentials_to_file(bigquery_credentials)
             return bigquery.Client.from_service_account_json(self.CREDENTIALS_PATH)
         except Exception as e:
             logger.error(f"Error al obtener cliente de BigQuery: {str(e)}")
             raise Exception(f"Error al obtener cliente de BigQuery: {str(e)}")
 
-    def get_sql_server_connection(self):
-        """Obtiene una conexión a SQL Server usando SQLAlchemy."""
+    def get_sql_server_connection(self, server: str, database: str = None):
+        """
+        Obtiene una conexión a SQL Server usando SQLAlchemy.
+        
+        Args:
+            server: Nombre del servidor SQL Server
+            database: Nombre de la base de datos (opcional)
+        """
         try:
             if self._engine is None:
-                # Obtener la cadena de conexión del secreto
-                mssql_connection_string = self.get_secret(self.MSSQL_SECRET_ID)
+                # Obtener las credenciales del secreto usando el servidor especificado
+                mssql_secret_id = self.get_secret_id(server)
+                mssql_credentials = self.get_secret(mssql_secret_id)
                 
-                # Verificar que la cadena de conexión comienza con mssql://
-                if not mssql_connection_string.startswith('mssql://'):
-                    raise Exception("La cadena de conexión no tiene el formato correcto (debe comenzar con mssql://)")
+                # Parsear las credenciales del JSON
+                credentials = json.loads(mssql_credentials)
+                username = credentials.get('user')
+                password = credentials.get('password')
+                port = credentials.get('puerto', '1433')  # Puerto por defecto si no se especifica
                 
-                # Extraer los componentes de la cadena de conexión
-                connection_parts = mssql_connection_string.replace('mssql://', '').split('@')
-                if len(connection_parts) != 2:
-                    raise Exception("Formato de cadena de conexión inválido")
-                
-                # Extraer credenciales
-                credentials = connection_parts[0].split(':')
-                if len(credentials) != 2:
-                    raise Exception("Formato de credenciales inválido")
-                username, password = credentials
-                
-                # Extraer servidor y base de datos
-                server_db = connection_parts[1].split('/')
-                if len(server_db) != 2:
-                    raise Exception("Formato de servidor/base de datos inválido")
-                
-                server = server_db[0]
-                db_params = server_db[1].split('?')
-                database = db_params[0]
+                if not all([username, password]):
+                    raise Exception("Las credenciales del secreto no contienen todos los campos requeridos (user, password)")
                 
                 # Crear URL de conexión
                 connection_url = URL.create(
@@ -85,6 +94,7 @@ class CredentialsManager:
                     username=username,
                     password=password,
                     host=server,
+                    port=port,
                     database=database,
                     query={
                         "driver": "ODBC Driver 17 for SQL Server",
@@ -105,7 +115,7 @@ class CredentialsManager:
                     pool_pre_ping=True
                 )
                 
-                logger.info(f"Engine SQLAlchemy creado para: {server}")
+                logger.info(f"Engine SQLAlchemy creado para: {server} usando base de datos: {database}")
             
             return self._engine.connect()
             
@@ -113,20 +123,21 @@ class CredentialsManager:
             logger.error(f"Error al conectar a SQL Server: {str(e)}")
             raise Exception(f"Error al conectar a SQL Server: {str(e)}")
 
-    def construct_bigquery_uri(self, credentials_json: str) -> str:
-        """Construye la URI de conexión para BigQuery."""
+    def construct_bigquery_uri(self, credentials_json: str, project_id: str) -> str:
+        """
+        Construye la URI de conexión para BigQuery.
+        
+        Args:
+            credentials_json: JSON de credenciales
+            project_id: ID del proyecto de GCP
+        """
         try:
             credentials_info = json.loads(credentials_json)
-            project_id = credentials_info.get('project_id', 'datawarehouse-414323')
             client_email = credentials_info.get('client_email', '')
             
             logger.info(f"Usando credenciales de BigQuery:")
             logger.info(f"  - Project ID: {project_id}")
             logger.info(f"  - Client Email: {client_email}")
-            
-            # Verificar que estamos usando la SA correcta
-            if client_email != "data-engineering-viz@datawarehouse-414323.iam.gserviceaccount.com":
-                logger.warning(f"SA incorrecta: {client_email}. Se esperaba: data-engineering-viz@datawarehouse-414323.iam.gserviceaccount.com")
             
             # Guardar las credenciales en un archivo
             self.save_credentials_to_file(credentials_json)

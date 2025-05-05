@@ -1,5 +1,6 @@
 import asyncio
 import logging
+import json
 from typing import Dict, Any
 from .credentials import CredentialsManager
 from .validation import DataValidation
@@ -9,7 +10,7 @@ logger = logging.getLogger(__name__)
 class IngestrExecutor:
     def __init__(self):
         self.credentials_manager = CredentialsManager()
-        self.validator = DataValidation()
+        self.validator = None  # Se inicializará cuando se necesite
 
     def normalize_table_name(self, table_name: str) -> str:
         """
@@ -23,14 +24,23 @@ class IngestrExecutor:
         """
         # Si el nombre contiene un punto, separar esquema y tabla
         if '.' in table_name:
-            dataset, table = table_name.split('.')
-            # Mantener el caso exacto del dataset y la tabla
-            return f"{dataset}.{table}"
+            parts = table_name.split('.')
+            if len(parts) == 2:
+                schema, table = parts
+                # Mantener el caso exacto del esquema y la tabla
+                return f"{schema}.{table}"
+            else:
+                # Si hay más de un punto, asumimos que es un nombre completo de BigQuery
+                return table_name
         return table_name
 
     async def execute_ingestr(
         self,
+        source_project: str,
+        source_dataset: str,
         source_table: str,
+        dest_server: str,
+        dest_database: str,
         dest_table: str,
         schema_naming: str = "direct"
     ) -> Dict[str, Any]:
@@ -38,7 +48,11 @@ class IngestrExecutor:
         Ejecuta el comando de ingest para una tabla específica de forma asíncrona.
         
         Args:
+            source_project: Proyecto de BigQuery origen
+            source_dataset: Dataset de BigQuery origen
             source_table: Nombre de la tabla origen
+            dest_server: Nombre del servidor SQL Server destino
+            dest_database: Nombre de la base de datos SQL Server destino
             dest_table: Nombre de la tabla destino
             schema_naming: Estrategia de nombrado de esquema
             
@@ -46,21 +60,58 @@ class IngestrExecutor:
             Dict[str, Any]: Resultado de la operación
         """
         try:
+            # Inicializar el validador con el proyecto de GCP
+            self.validator = DataValidation(project_id=source_project)
+            
+            # Construir el nombre completo de la tabla origen
+            full_source_table = f"{source_project}.{source_dataset}.{source_table}"
+            
             # Normalizar nombres de tablas
-            source_table = self.normalize_table_name(source_table)
+            full_source_table = self.normalize_table_name(full_source_table)
             dest_table = self.normalize_table_name(dest_table)
             
             # Obtener las URIs de los secretos
-            bigquery_credentials = self.credentials_manager.get_secret(self.credentials_manager.BIGQUERY_SECRET_ID)
-            source_uri = self.credentials_manager.construct_bigquery_uri(bigquery_credentials)
-            dest_uri = self.credentials_manager.get_secret(self.credentials_manager.MSSQL_SECRET_ID)
+            bigquery_secret_id = self.credentials_manager.get_secret_id(source_project)
+            bigquery_credentials = self.credentials_manager.get_secret(bigquery_secret_id)
+            source_uri = self.credentials_manager.construct_bigquery_uri(bigquery_credentials, source_project)
+            
+            # Obtener la URI de SQL Server usando el servidor especificado
+            mssql_secret_id = self.credentials_manager.get_secret_id(dest_server)
+            mssql_credentials = self.credentials_manager.get_secret(mssql_secret_id)
+            
+            try:
+                # Intentar parsear el JSON directamente
+                credentials = json.loads(mssql_credentials)
+            except json.JSONDecodeError:
+                # Si falla, intentar limpiar y reformatear el JSON
+                logger.warning("Formato JSON inválido, intentando limpiar y reformatear...")
+                # Eliminar espacios en blanco y saltos de línea
+                cleaned_json = mssql_credentials.strip().replace('\n', '').replace('\r', '')
+                # Asegurar que las comillas sean dobles
+                cleaned_json = cleaned_json.replace("'", '"')
+                try:
+                    credentials = json.loads(cleaned_json)
+                except json.JSONDecodeError as e:
+                    logger.error(f"Error al parsear credenciales después de limpieza: {str(e)}")
+                    logger.error(f"Contenido original: {mssql_credentials}")
+                    raise Exception("Formato de credenciales inválido. Se esperaba un JSON válido con campos 'user', 'password' y opcionalmente 'puerto'")
+            
+            # Validar que tenemos los campos requeridos
+            username = credentials.get('user')
+            password = credentials.get('password')
+            port = credentials.get('puerto', '1433')
+            
+            if not username or not password:
+                raise Exception("Las credenciales deben contener los campos 'user' y 'password'")
+            
+            # Construir la URI de destino
+            dest_uri = f"mssql://{username}:{password}@{dest_server}:{port}/{dest_database}"
 
             # Obtener las columnas de la tabla
-            client = self.credentials_manager.get_bigquery_client()
-            table = client.get_table(source_table)
+            client = self.credentials_manager.get_bigquery_client(source_project)
+            table = client.get_table(full_source_table)
             # Filtrar columnas que no comienzan con '_'
             columns = [field.name for field in table.schema if not field.name.startswith('_')]
-            #for field in schema if not field.name.startswith('_')
             columns_str = ", ".join(columns)
 
             # Construir el comando base
@@ -73,8 +124,8 @@ class IngestrExecutor:
             ]
             
             # Agregar la tabla de origen como query con columnas específicas
-            if source_table:
-                cmd.extend(["--source-table", source_table])
+            if full_source_table:
+                cmd.extend(["--source-table", full_source_table])
             
             # Agregar la tabla de destino
             if dest_table:
@@ -87,7 +138,7 @@ class IngestrExecutor:
             logger.info(f"Ejecutando comando ingestr con los siguientes parámetros:")
             logger.info(f"  - source_uri: {source_uri}")
             logger.info(f"  - dest_uri: {dest_uri}")
-            logger.info(f"  - source_table: {source_table}")
+            logger.info(f"  - source_table: {full_source_table}")
             logger.info(f"  - dest_table: {dest_table}")
             logger.info(f"  - schema_naming: {schema_naming}")
             logger.info(f"  - columns: {columns_str}")
@@ -108,7 +159,7 @@ class IngestrExecutor:
                 logger.debug(f"Salida estándar: {stdout.decode() if stdout else 'No hay salida'}")
                 
                 # Realizar validaciones después de la replicación
-                validation_result = self.validator.validate_replication(source_table, dest_table)
+                validation_result = self.validator.validate_replication(full_source_table, dest_table)
                 
                 if not validation_result["success"]:
                     logger.warning("Validaciones fallaron después de la replicación")
