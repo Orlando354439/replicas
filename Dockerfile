@@ -8,14 +8,14 @@ ENV DEBIAN_FRONTEND=noninteractive
 
 # Instala dependencias del sistema
 RUN apt-get update && \
-    apt-get -y install unzip && \
     apt-get -y install curl && \
-    apt-get -y install gnupg && \
+    apt-get -y install unzip && \
+    apt-get -y install gnupg2 && \
     apt-get -y install wget && \
     apt-get -y install build-essential
 
 # Instala drivers de SQL Server y herramientas
-RUN curl https://packages.microsoft.com/keys/microsoft.asc | apt-key add - && \
+RUN curl https://packages.microsoft.com/keys/microsoft.asc | gpg --dearmor > /etc/apt/trusted.gpg.d/microsoft.gpg && \
     curl https://packages.microsoft.com/config/debian/11/prod.list > /etc/apt/sources.list.d/mssql-release.list && \
     apt-get update && \
     ACCEPT_EULA=Y apt-get install -y msodbcsql17 && \
@@ -42,4 +42,5 @@ ENV PORT=8001
 EXPOSE ${PORT}
 
 # Comando para iniciar la aplicación
+CMD ["uvicorn", "app_ingest.main:app", "--host", "0.0.0.0", "--port", "8001"]
 CMD ["uvicorn", "app_ingest.main:app", "--host", "0.0.0.0", "--port", "8001"]

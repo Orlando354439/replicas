@@ -1,6 +1,5 @@
 import logging
 from typing import Dict, List, Tuple, Any
-from google.cloud import bigquery
 from sqlalchemy import create_engine, text
 from .credentials import CredentialsManager
 

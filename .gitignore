@@ -57,3 +57,9 @@ exports/
 
 .json
 .csv
+
+# Ignorar directorios de credenciales
+/credentials/
+
+# Ignorar archivos CSV en carpeta específica
+csvfile/*.csv

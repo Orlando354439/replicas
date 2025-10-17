@@ -1,3 +1,0 @@
-source_table,dest_table,schema_naming
-sap_usa.101_MswEstCompraArticuloGpoEst_mapping,SAPSch.MswEstCompraArticuloGpoEst,direct
-

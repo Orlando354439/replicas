@@ -15,6 +15,17 @@ services:
     networks:
       - ingest-network
 
+  seamsa-frontend:
+    build: ./frontend
+    ports:
+      - "5173:80"
+    environment:
+      - VITE_API_BASE_URL=http://localhost:8001
+    depends_on:
+      - ingest-api
+    networks:
+      - ingest-network
+
 networks:
   ingest-network:
     driver: bridge 
