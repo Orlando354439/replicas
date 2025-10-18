@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from 'react'
+import DashboardGeneral from './DashboardGeneral.jsx'
 
 const API_BASE = import.meta.env.VITE_API_BASE_URL ?? 'http://localhost:8001'
 
@@ -164,7 +165,8 @@ export default function App() {
       <Header current={`${current}`} />
       <div className="main">
         <Sidebar current={current} onNavigate={setCurrent} />
-        <ReplicationSummary />
+        {current === 'Panel de control manual' && <ReplicationSummary />}
+        {current === 'Dashboards General' && <DashboardGeneral />}
       </div>
     </div>
   )
