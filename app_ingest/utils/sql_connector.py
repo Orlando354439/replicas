@@ -22,7 +22,7 @@ class SQLServerConnector:
         self.secret_client = None
         if use_secret:
             self.secret_client = secretmanager.SecretManagerServiceClient()
-            self.MSSQL_SECRET_ID = "projects/915975548656/secrets/DEAOFINET15/versions/latest"
+            self.MSSQL_SECRET_ID = "projects/{id}/secrets/{proyect}/versions/latest"
             connection_string = self._get_secret_connection_string()
         
         if connection_string:
