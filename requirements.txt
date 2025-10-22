@@ -1,0 +1,17 @@
+# Agregar uv para la transferencia de datos
+uv==0.6.2
+ 
+# Agregar ingestr para la transferencia de datos
+ingestr==0.13.20
+fastapi==0.109.2
+uvicorn==0.27.1
+python-dotenv>=1.0.1
+pydantic==2.10.6
+numpy>=1.21.6
+pandas==2.2.3
+sqlalchemy==1.4.52
+pyodbc==5.1.0
+google-cloud-bigquery==3.30.0
+python-multipart==0.0.5
+httpx==0.19.0
+google-cloud-secret-manager>=2.16.1

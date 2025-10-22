@@ -1,0 +1,31 @@
+version: '3.8'
+
+services:
+  ingest-api:
+    build: .
+    ports:
+      - "8001:8001"
+    environment:
+      - GOOGLE_APPLICATION_CREDENTIALS=/opt/credentials/dfor-prj-dev-ae187863db16.json
+
+    volumes:
+      - ./app_ingest/credentials:/opt/credentials:ro
+      - ./app_ingest/csvfile:/opt/csvfile:ro
+    restart: unless-stopped
+    networks:
+      - ingest-network
+
+  seamsa-frontend:
+    build: ./frontend
+    ports:
+      - "5173:80"
+    environment:
+      - VITE_API_BASE_URL=http://localhost:8001
+    depends_on:
+      - ingest-api
+    networks:
+      - ingest-network
+
+networks:
+  ingest-network:
+    driver: bridge 
