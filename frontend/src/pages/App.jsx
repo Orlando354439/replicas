@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react'
 import DashboardGeneral from './DashboardGeneral.jsx'
+import VistaTareas from './vista_tareas.jsx'
 
 const API_BASE = import.meta.env.VITE_API_BASE_URL ?? 'http://localhost:8001'
 
@@ -167,6 +168,7 @@ export default function App() {
         <Sidebar current={current} onNavigate={setCurrent} />
         {current === 'Panel de control manual' && <ReplicationSummary />}
         {current === 'Dashboards General' && <DashboardGeneral />}
+        {current === 'Vista de tareas' && <VistaTareas />}
       </div>
     </div>
   )

@@ -13,7 +13,7 @@ logger = logging.getLogger(__name__)
 class CredentialsManager:
     def __init__(self):
         self.secret_client = secretmanager.SecretManagerServiceClient()
-        self.SECRET_BASE = "projects/{id/secrets/{name}/versions/latest"
+        self.SECRET_BASE = "projects//secrets/{name}/versions/latest"
         self.temp_dir = tempfile.mkdtemp()
         self.CREDENTIALS_PATH = os.path.join(self.temp_dir, "Credenciales.json")
         self._engine = None

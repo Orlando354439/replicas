@@ -7,6 +7,10 @@ services:
       - "8001:8001"
     volumes:
       - ./:/app
+      - ./app_ingest/credentials:/opt/credentials:ro
+      - ./app_ingest/csvfile:/opt/csvfile:ro
+    environment:
+      - GOOGLE_APPLICATION_CREDENTIALS=/opt/credentials/clever-bounty-458818-m1-a35777e070f6.json
     restart: unless-stopped
     networks:
       - ingest-network

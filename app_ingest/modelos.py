@@ -33,16 +33,6 @@ class ReplicationRequest(BaseModel):
         description="Nombre de la tabla destino (incluyendo esquema, ej: dbo.Tabla)",
         example="Tabla destino (incluyendo esquema, ex: dbo.Tabla)"
     )
-    reference_table: Optional[str] = Field(
-        None,
-        description="Tabla de referencia en SQL Server para obtener la estructura (opcional, formato: esquema.tabla)",
-        example="MSWSch.tabla_referencia"
-    )
-    schema_naming: str = Field(
-        default="direct",
-        description="Estrategia de nombrado (opcional, por defecto 'direct') ESTA DEJEMOSA SIEMPRE POR DEFAULT",
-        example="Estrategia de nombrado (opcional, por defecto 'direct') ESTA DEJEMOSA SIEMPRE POR DEFAULT"
-    )
 
     class Config:
         schema_extra = {

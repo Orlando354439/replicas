@@ -42,4 +42,5 @@ ENV PORT=8001
 EXPOSE ${PORT}
 
 # Comando para iniciar la aplicación
+
 CMD ["uvicorn", "app_ingest.main:app", "--host", "0.0.0.0", "--port", "8001"]

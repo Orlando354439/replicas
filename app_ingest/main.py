@@ -106,8 +106,7 @@ async def replicate_tables(request: ReplicationRequest):
             source_table=request.source_table,
             dest_server=request.dest_server,
             dest_database=request.dest_database,
-            dest_table=request.dest_table,
-            schema_naming=request.schema_naming
+            dest_table=request.dest_table
         )
 
         logger.info(f"Replicación de tablas completada exitosamente: {result}")
