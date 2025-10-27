@@ -63,5 +63,3 @@ exports/
 
 # Ignorar archivos CSV en carpeta específica
 csvfile/*.csv
-
-app_ingest/credentials/*.json
