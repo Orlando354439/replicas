@@ -33,6 +33,11 @@ var/
 
 # Logs
 *.log
+logs/
+scheduler/logs/
+*/logs/*
+tmp/
+.tmp/
 
 # IDE
 .idea/
@@ -43,6 +48,15 @@ var/
 # Docker
 Dockerfile
 .dockerignore
+
+# Airflow
+airflow.db
+airflow.cfg
+webserver_config.py
+scheduler/logs/
+scheduler/airflow.db
+scheduler/airflow.cfg
+scheduler/webserver_config.py
 
 # Otros
 .DS_Store

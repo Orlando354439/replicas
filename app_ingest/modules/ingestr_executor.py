@@ -6,13 +6,13 @@ from .credentials import CredentialsManager
 from .validation import DataValidation
 import os
 
+
 logger = logging.getLogger(__name__)
 
 class IngestrExecutor:
     def __init__(self):
         self.credentials_manager = CredentialsManager()
         self.validator = None  # Se inicializará cuando se necesite
-        
         self.path = os.environ.get("GOOGLE_APPLICATION_CREDENTIALS", " ")  # Ruta al ejecutable de ingestr 
         if not self.path:
             raise ValueError("GOOGLE_APPLICATION_CREDENTIALS environment variable is not set")
@@ -46,7 +46,8 @@ class IngestrExecutor:
         source_table: str,
         dest_server: str,
         dest_database: str,
-        dest_table: str
+        dest_table: str,
+        schedule: str
     ) -> Dict[str, Any]:
         """
         Ejecuta el comando de ingest para una tabla específica de forma asíncrona.
@@ -167,6 +168,23 @@ class IngestrExecutor:
             stdout, stderr = await process.communicate()
             
             if process.returncode == 0:
+                
+                # Generar archivos .py como dags para las replicas automatizadas
+                from .. import createDag
+                backend_url_env = "http://ingest-api:8001"
+                crear_dag = createDag.generate_dag(
+                    source_project,
+                    source_dataset,
+                    source_table,
+                    dest_server,
+                    dest_database,
+                    dest_table,
+                    schedule=schedule,  # Usar el schedule correcto
+                    backend_url=backend_url_env  # URL del API de replicación (desde env)
+                )
+                            
+                
+                
                 logger.info("Comando ingestr ejecutado exitosamente")
                 logger.debug(f"Salida estándar: {stdout.decode() if stdout else 'No hay salida'}")
                 

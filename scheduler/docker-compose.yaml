@@ -1,0 +1,120 @@
+x-airflow-common:
+  &airflow-common
+  image: ${AIRFLOW_IMAGE_NAME:-composer-gcp-local-latest}
+  build:
+    context: .
+    dockerfile: Dockerfile
+  environment:
+    &airflow-common-env
+    AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg2://airflow:airflow@postgres/airflow
+    AIRFLOW__CORE__EXECUTOR: LocalExecutor
+    AIRFLOW__CORE__FERNET_KEY: ''
+    AIRFLOW__CORE__DAGS_ARE_PAUSED_AT_CREATION: 'false'
+    AIRFLOW__CORE__LOAD_EXAMPLES: 'false'
+    AIRFLOW__WEBSERVER__EXPOSE_CONFIG: 'true'
+    AIRFLOW__CORE__STORE_SERIALIZED_DAGS: 'true'
+    AIRFLOW__CORE__STORE_DAG_CODE: 'true'
+    AIRFLOW__API__AUTH_BACKEND: 'airflow.api.auth.backend.basic_auth'
+    AIRFLOW__SCHEDULER__DAG_DIR_LIST_INTERVAL: '10'
+    AIRFLOW__CORE__DAG_FILE_PROCESSOR_TIMEOUT: '300'
+    AIRFLOW__CORE__MIN_FILE_PROCESS_INTERVAL: '10'
+    AIRFLOW__SCHEDULER__PARSE_DAG_INTERVAL: '10'
+    AIRFLOW_VAR_ENVIRONMENT: 'local'
+    #AIRFLOW_VAR_CLOUD_RUN_URL: ${CLOUD_RUN_URL:-https://nombre-servicio-cloudrun-url}
+    #GOOGLE_APPLICATION_CREDENTIALS: /opt/airflow/google-credentials.json
+  volumes:
+    - ./dags:/opt/airflow/dags
+    - ./utils:/opt/airflow/utils  # Agregar esta línea
+    - ./config:/opt/airflow/config  # Agregar esta línea
+    - ./logs:/opt/airflow/logs
+    - ./plugins:/opt/airflow/plugins
+    - ./data:/opt/airflow/data
+    #- ${GOOGLE_APPLICATION_CREDENTIALS:-./service-account.json}:/opt/airflow/google-credentials.json
+  # user: "${AIRFLOW_UID:-50000}:0"  # Comentado para Windows
+  depends_on:
+    &airflow-common-depends-on
+    postgres:
+      condition: service_healthy
+
+services:
+  postgres:
+    image: postgres:13
+    environment:
+      POSTGRES_USER: airflow
+      POSTGRES_PASSWORD: airflow
+      POSTGRES_DB: airflow
+    volumes:
+      - postgres-db-volume:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "airflow"]
+      interval: 5s
+      retries: 5
+    restart: always
+    networks:
+      - ingest-network 
+
+  airflow-webserver:
+    <<: *airflow-common
+    command: webserver
+    ports:
+      - 8080:8080
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "http://localhost:8080/health"]
+      interval: 10s
+      timeout: 10s
+      retries: 5
+    restart: always
+    depends_on:
+      <<: *airflow-common-depends-on
+      airflow-init:
+        condition: service_completed_successfully
+    networks:
+      - ingest-network
+
+  airflow-scheduler:
+    <<: *airflow-common
+    command: scheduler
+    restart: always
+    depends_on:
+      <<: *airflow-common-depends-on
+      airflow-init:
+        condition: service_completed_successfully
+    networks:
+      - ingest-network
+
+  airflow-init:
+    <<: *airflow-common
+    entrypoint: /bin/bash
+    command:
+      - -c
+      - |
+        # Versión simplificada para Windows
+        echo "Inicializando Airflow..."
+        airflow_version=$$(airflow version)
+        echo "Versión de Airflow: $${airflow_version}"
+        
+        # Crear directorios necesarios
+        mkdir -p /opt/airflow/logs /opt/airflow/dags /opt/airflow/plugins /opt/airflow/data
+        
+        # Inicializar base de datos
+        airflow db migrate
+        
+        # Crear usuario admin (si no existe)
+        airflow users create \
+          --username airflow \
+          --firstname Airflow \
+          --lastname Admin \
+          --role Admin \
+          --email admin@example.com \
+          --password airflow 2>/dev/null || echo "Usuario ya existe"
+        
+        echo "Inicialización completada exitosamente"
+        exit 0
+
+volumes:
+  postgres-db-volume:
+
+networks:
+  ingest-network:
+    external: true
+    name: post_ingest_ingest-network

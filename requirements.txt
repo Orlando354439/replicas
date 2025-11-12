@@ -1,6 +1,7 @@
 # Agregar uv para la transferencia de datos
 uv==0.6.2
- 
+jinja2==3.1.2
+
 # Agregar ingestr para la transferencia de datos
 ingestr==0.13.20
 fastapi==0.109.2

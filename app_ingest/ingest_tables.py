@@ -17,7 +17,8 @@ class IngestTables:
         source_table: str,
         dest_server: str,
         dest_database: str,
-        dest_table: str
+        dest_table: str,
+        schedule: str
     ) -> Dict[str, Any]:
         """
         Ejecuta el comando de ingest para una tabla específica de forma asíncrona.
@@ -47,6 +48,7 @@ class IngestTables:
                 dest_server=dest_server,
                 dest_database=dest_database,
                 dest_table=dest_table,
+                schedule=schedule
             )
             
             if not ingestr_result["success"]:

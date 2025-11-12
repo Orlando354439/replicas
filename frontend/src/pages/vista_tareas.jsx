@@ -1,12 +1,14 @@
-import React, { useState } from 'react'
+import React, { useState, useMemo, useEffect } from 'react'
+import { useAppData } from './AppDataContext.jsx'
 
 const API_BASE = import.meta.env.VITE_API_BASE_URL ?? 'http://localhost:8001'
+const DAG_ID = import.meta.env.VITE_AIRFLOW_DAG_ID ?? 'repl_dbo_deathswar'
 
 function StatusBadge({ estado }) {
   const variant = /éxito|exito/i.test(estado) ? 'ok' 
                 : /curso|running|progreso/i.test(estado) ? 'running'
                 : 'fail'
-  return <span className={`status ${variant}`}>{estado}</span>
+  return <span className={'status ' + variant}>{estado}</span>
 }
 
 const styles = `
@@ -84,14 +86,19 @@ const styles = `
     grid-template-columns: 1.2fr .8fr; 
     gap:18px; 
   }
+  /* Permitir que cada tarjeta del grid pueda encogerse sin empujar a la otra columna */
+  .monitor-layout > .card { min-width: 0; }
 
   .table{ 
-    width:100%; 
+    width:100%;
     border-collapse:separate; 
     border-spacing:0; 
-    overflow:hidden; 
     border:1px solid var(--muted); 
-    border-radius:var(--radius-sm); 
+    border-radius:var(--radius-sm);
+    table-layout: fixed;           /* evita que el contenido expanda el layout */
+    display: block;                /* permite scroll horizontal sin romper el grid */
+    overflow-x: auto;
+    max-width: 100%;
   }
   .table thead th{ 
     background:#0d1628; 
@@ -101,11 +108,13 @@ const styles = `
     letter-spacing:.3px; 
     padding:12px; 
     color:var(--text-2); 
-    border-bottom:1px solid var(--muted); 
+    border-bottom:1px solid var(--muted);
+    white-space: nowrap;           /* mantiene una fila compacta y scrolleable */
   }
   .table tbody td{ 
     padding:12px; 
-    border-bottom:1px solid var(--muted); 
+    border-bottom:1px solid var(--muted);
+    white-space: nowrap; 
   }
   .table tbody tr:hover{ 
     background:rgba(96,165,250,.06); 
@@ -131,13 +140,19 @@ const styles = `
   }
 
   .logs{ 
-    min-height:220px; 
-    display:flex; 
-    align-items:center; 
-    justify-content:center; 
-    color:var(--text-2); 
-    border:1px dashed var(--muted); 
-    border-radius:var(--radius-sm); 
+    min-height:220px;
+    max-height:360px;
+    display:block;
+    overflow-x:auto;
+    overflow-y:auto;
+    white-space:pre;
+    padding:12px;
+    color:var(--text-2);
+    border:1px dashed var(--muted);
+    border-radius:var(--radius-sm);
+    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
+    max-width:100%;
+    box-sizing:border-box;
   }
 
   .details{ display:grid; gap:10px; }
@@ -152,7 +167,9 @@ const styles = `
     display: flex;
     flex-direction: column;
     gap: 16px;
+    min-width: 0;
   }
+  .details-section > .card { min-width: 0; }
 
   /* ======= Responsivo ======= */
   @media (max-width: 1100px){
@@ -161,13 +178,77 @@ const styles = `
 `
 
 export default function VistaTareas(){
+  const { jobs, dagRuns } = useAppData()
   const [selectedId, setSelectedId] = useState(null);
-  const [jobs, setJobs] = useState([
-    { id: 23, inicio: "14-10-2025 14:00", fin: "14-10-2025 14:25", tabla: "clientes", estado: "Éxito", duracion: "00:25:00", logs: true },
-    { id: 41, inicio: "17-10-2025 21:00", fin: null, tabla: "servicios", estado: "En curso", duracion: null, logs: false },
-  ]);
 
-  const jobSeleccionado = jobs.find(r => r.id === selectedId) || jobs[0];
+  // Polling centralizado en el contexto; aquí solo transformamos para mostrar
+  const mappedRuns = useMemo(() => {
+    return (dagRuns || []).map((r) => {
+      const state = (r.state || '').toLowerCase()
+      const estado = state === 'success' ? 'Éxito' : (state === 'running' || state === 'queued') ? 'En curso' : 'Error'
+      return {
+        id: r.dag_run_id,
+        inicio: r.start_date ? new Date(r.start_date).toLocaleString() : '---',
+        fin: r.end_date ? new Date(r.end_date).toLocaleString() : null,
+        tabla: r.dag_id || DAG_ID,
+        estado,
+        duracion: null,
+        logs: true,
+      }
+    })
+  }, [dagRuns])
+
+  const rows = (mappedRuns && mappedRuns.length > 0) ? mappedRuns : (jobs || [])
+  const jobSeleccionado = useMemo(() => {
+    if (!rows || rows.length === 0) return null
+    return rows.find(r => r.id === selectedId) || rows[0]
+  }, [rows, selectedId])
+
+  const [logsText, setLogsText] = useState('')
+  const [loadingLogs, setLoadingLogs] = useState(false)
+
+  async function viewLogs(runId){
+    if (!runId) return
+    setSelectedId(runId)
+    try{
+      setLoadingLogs(true)
+      setLogsText('')
+      const res = await fetch(`${API_BASE}/airflow/dag-run-logs?dag_id=${encodeURIComponent(DAG_ID)}&dag_run_id=${encodeURIComponent(runId)}`)
+      if (res.ok){
+        const data = await res.json()
+        setLogsText(data.content || 'Logs vacíos.')
+      } else {
+        setLogsText('No fue posible obtener los logs.')
+      }
+    } catch {
+      setLogsText('Error al obtener logs.')
+    } finally {
+      setLoadingLogs(false)
+    }
+  }
+
+  useEffect(() => {
+    let cancelled = false
+    async function loadLogs() {
+      if (!selectedId) return
+      try {
+        setLoadingLogs(true)
+        const res = await fetch(`${API_BASE}/airflow/dag-run-logs?dag_id=${encodeURIComponent(DAG_ID)}&dag_run_id=${encodeURIComponent(selectedId)}`)
+        if (res.ok) {
+          const data = await res.json()
+          if (!cancelled) setLogsText(data.content || 'Logs vacíos.')
+        } else if (!cancelled) {
+          setLogsText('No fue posible obtener los logs.')
+        }
+      } catch {
+        if (!cancelled) setLogsText('Error al obtener logs.')
+      } finally {
+        if (!cancelled) setLoadingLogs(false)
+      }
+    }
+    loadLogs()
+    return () => { cancelled = true }
+  }, [selectedId])
 
   return (
     <>
@@ -182,6 +263,7 @@ export default function VistaTareas(){
           <div className="monitor-layout">
             <div className="card">
               <div className="card-title">Lista de Jobs</div>
+              {(!rows || rows.length === 0) && <div style={{padding:'8px 0', color:'var(--text-2)'}}>Aún no hay ejecuciones.</div>}
               <table className="table">
                 <thead>
                   <tr>
@@ -195,15 +277,15 @@ export default function VistaTareas(){
                   </tr>
                 </thead>
                 <tbody>
-                  {jobs.map((r) => (
-                    <tr key={r.id} onClick={() => setSelectedId(r.id)} style={{cursor:'pointer', background: selectedId===r.id? 'rgba(96,165,250,.08)': 'transparent'}}>
+                  {(rows || []).map((r) => (
+                    <tr key={r.id} onClick={() => viewLogs(r.id)} style={{cursor:'pointer', background: selectedId===r.id? 'rgba(96,165,250,.08)': 'transparent'}}>
                       <td>{r.id}</td>
                       <td>{r.inicio}</td>
                       <td>{r.fin || "---"}</td>
                       <td>{r.tabla}</td>
                       <td><StatusBadge estado={r.estado} /></td>
                       <td>{r.duracion || "---"}</td>
-                      <td>{r.logs ? <a href="#" onClick={(e)=>{e.preventDefault(); alert('Abrir logs del job '+r.id)}}>Enlace a Logs</a> : "---"}</td>
+                      <td>{r.logs ? <a href="#" onClick={(e)=>{e.preventDefault(); viewLogs(r.id)}}>Ver logs</a> : "---"}</td>
                     </tr>
                   ))}
                 </tbody>
@@ -214,16 +296,22 @@ export default function VistaTareas(){
               <div className="card">
                 <div className="card-title">Detalles del Job</div>
                 <div className="details">
-                  <div className="pill">ID: {jobSeleccionado?.id}</div>
-                  <div className="pill">Tabla: {jobSeleccionado?.tabla}</div>
-                  <div className="pill">Estado: <StatusBadge estado={jobSeleccionado?.estado} /></div>
+                  {jobSeleccionado ? (
+                    <>
+                      <div className="pill">ID: {jobSeleccionado?.id}</div>
+                      <div className="pill">Tabla: {jobSeleccionado?.tabla}</div>
+                      <div className="pill">Estado: <StatusBadge estado={jobSeleccionado?.estado} /></div>
+                    </>
+                  ) : (
+                    <div className="pill">No hay información disponible</div>
+                  )}
                 </div>
               </div>
               
               <div className="card">
                 <div className="card-title">Logs</div>
                 <div className="logs">
-                  {jobSeleccionado?.logs ? 'Ver logs del job seleccionado' : 'No hay logs disponibles'}
+                  {loadingLogs ? 'Cargando logs…' : (logsText || 'No hay logs disponibles')}
                 </div>
               </div>
             </div>

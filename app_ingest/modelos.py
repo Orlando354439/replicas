@@ -33,6 +33,11 @@ class ReplicationRequest(BaseModel):
         description="Nombre de la tabla destino (incluyendo esquema, ej: dbo.Tabla)",
         example="Tabla destino (incluyendo esquema, ex: dbo.Tabla)"
     )
+    schedule: Optional[str] = Field(
+        "0 * * * *",
+        description="Estrategia de automatización",
+        example="Default: 0 * * * * (Cada hora))"
+    )
 
     class Config:
         schema_extra = {
@@ -44,6 +49,6 @@ class ReplicationRequest(BaseModel):
                 "dest_database": "Base de datos SQL Server destino",
                 "dest_table": "Tabla destino (incluyendo esquema, ex: dbo.Tabla)",
                 "reference_table": "MSWSch.tabla_referencia",
-                "schema_naming": "Estrategia de nombrado (opcional, por defecto 'direct') ESTA DEJEMOSA SIEMPRE POR DEFAULT"
+                "schedule": "Estrategia de automatización"
             }
         }
